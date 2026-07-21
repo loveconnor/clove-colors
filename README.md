@@ -1,36 +1,47 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Clove Colors
 
-## Getting Started
+Clove Colors is a free, accountless color workbench for designers and developers. It turns expressive palettes into sRGB-safe ramps, semantic light/dark themes, pair-level WCAG contrast reports, production exports, and read-only MCP output.
 
-First, run the development server:
+## Run locally
 
 ```bash
+npm install
+cp .env.example .env.local
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Useful checks:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run test:e2e
+npm run build
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+The app has no database, authentication, cookies, billing, or behavioral analytics. The current working palette and explicitly saved palettes live only in the browser's local storage; Clove Colors never sends them to its server. Curated palettes are validated repository data in `lib/palettes.ts`; browser, export, curated, and MCP behavior share the pure TypeScript engine in `lib/color`.
 
-## Learn More
+## Routes
 
-To learn more about Next.js, take a look at the following resources:
+- `/` — palette generator and semantic system builder.
+- `/explore` — 24 original curated palettes.
+- `/palettes/[slug]` — static palette detail and provenance.
+- `/visualize` — marketing, SaaS dashboard, and mobile settings previews.
+- `/docs/mcp` — MCP client documentation.
+- `/api/mcp` — stateless Streamable HTTP MCP endpoint.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+MCP requests are limited to 64 KB and tool responses to 256 KB. Schemas also bound every collection and primitive, and browser-originated requests must match the deployed origin. Tools are read-only, make no external calls, and do not log palette payloads or full request bodies.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Deployment
 
-## Deploy on Vercel
+1. Set `NEXT_PUBLIC_SITE_URL` to the exact preview or production origin before building. It controls metadata, canonical, sitemap, and robots output.
+2. Deploy a Vercel preview and verify the generator, static palette pages, `/api/mcp`, social cards, sitemap, CSP, and mobile performance.
+3. In Vercel Firewall, add a rate-limit rule scoped to `Path equals /api/mcp`: **60 requests per minute per IP**, action **429 / deny**. The repository cannot create account-level WAF rules.
+4. Promote only after the WAF rule and production metadata are verified. Rollback is a Vercel deployment revert; there is no data migration.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Clove Colors stores no palettes server-side. Vercel may still process ordinary request metadata such as IP address, timestamp, route, user agent, and response status as part of hosting and security operations.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Release verification
+
+Automated CI covers lint, TypeScript, unit/component contracts, production build, Chromium workflows, and axe. Before launch, manually verify keyboard-only use, VoiceOver with Safari, 200%/400% reflow, text spacing, reduced motion, forced colors, 320 px through wide layouts, MCP Inspector malformed/maximum-cardinality calls, preview status codes and canonicals, and Vercel WAF behavior. LCP ≤2.5 s and CLS ≤0.1 are launch targets; INP should be measured from real traffic after release.
