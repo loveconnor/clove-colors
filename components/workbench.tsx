@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ArrowLeftIcon as UndoArrowIcon, ArrowRightIcon as RedoArrowIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { DEFAULT_PALETTE_RECIPE } from "@/lib/color/defaults";
-import { bestTextColor, buildTheme, createPaletteRecipe, parseColor, regeneratePalette, suggestRoleAssignments } from "@/lib/color/engine";
+import { bestTextColor, buildTheme, createPaletteRecipe, parseColor, regeneratePalette, repairThemeContrast, suggestRoleAssignments } from "@/lib/color/engine";
 import { exportSvg, exportTheme } from "@/lib/color/exports";
 import { encodeRecipe } from "@/lib/color/share";
 import { CURRENT_PALETTE_STORAGE_KEY, readCurrentPalette, writeCurrentPalette } from "@/lib/color/storage";
@@ -71,41 +71,67 @@ function download(filename: string, content: string, type = "text/plain") {
   URL.revokeObjectURL(url);
 }
 
+function exportFileExtension(format: ExportFormat) {
+  if (format === "dtcg" || format === "json") return "json";
+  if (format === "svg") return "svg";
+  return "css";
+}
+
+function exportFormatLabel(format: ExportFormat) {
+  switch (format) {
+    case "css": return "OKLCH CSS";
+    case "css-hex": return "Hex CSS";
+    case "tailwind": return "Tailwind CSS";
+    case "dtcg": return "DTCG JSON";
+    case "json": return "JSON";
+    case "svg": return "SVG";
+  }
+}
+
 async function downloadPng(colors: string[]) {
-  const svg = exportSvg(colors);
+  const width = 3840;
+  const height = 2160;
+  const svg = exportSvg(colors, "Clove Colors palette", { width, height, includeBranding: false });
   const image = new Image();
   const svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-  await new Promise<void>((resolve, reject) => {
-    image.onload = () => resolve();
-    image.onerror = () => reject(new Error("The palette image could not be created."));
-    image.src = svgUrl;
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error("The palette image could not be created."));
+      image.src = svgUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(svgUrl);
+  }
   const canvas = document.createElement("canvas");
-  canvas.width = 1200;
-  canvas.height = 675;
-  canvas.getContext("2d")?.drawImage(image, 0, 0);
-  URL.revokeObjectURL(svgUrl);
-  canvas.toBlob((blob) => {
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "clove-colors-palette.png";
-    anchor.click();
-    URL.revokeObjectURL(url);
-  }, "image/png");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("This browser cannot create the palette image.");
+  context.drawImage(image, 0, 0, width, height);
+  const png = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("The palette image could not be encoded.")), "image/png");
+  });
+  const url = URL.createObjectURL(png);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = "clove-colors-palette.png";
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError, preferInitialRecipe = false }: { initialRecipe?: PaletteRecipeV1; initialError?: string; preferInitialRecipe?: boolean }) {
   const shouldPreferInitialRecipe = preferInitialRecipe || Boolean(initialError);
   const [state, dispatch] = useReducer(reducer, { recipe: initialRecipe, past: [], future: [], view: "palette", announcement: shouldPreferInitialRecipe && !initialError ? "Shared palette loaded." : "", error: initialError });
   const [assignments, setAssignments] = useState<RoleAssignments>(() => suggestRoleAssignments(initialRecipe.colors));
+  const [isContrastRepaired, setIsContrastRepaired] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("css");
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [copyConfirmation, setCopyConfirmation] = useState<string>();
   const copyConfirmationTimer = useRef<number | undefined>(undefined);
   const [storageReady, setStorageReady] = useState(shouldPreferInitialRecipe);
-  const theme = useMemo(() => buildTheme(state.recipe.colors, assignments), [state.recipe.colors, assignments]);
+  const baseTheme = useMemo(() => buildTheme(state.recipe.colors, assignments), [state.recipe.colors, assignments]);
+  const theme = useMemo(() => isContrastRepaired ? repairThemeContrast(baseTheme) : baseTheme, [baseTheme, isContrastRepaired]);
   const exportText = useMemo(() => exportTheme(theme, exportFormat), [theme, exportFormat]);
 
   const randomize = useCallback(() => {
@@ -120,6 +146,7 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
       if (storedRecipe) {
         dispatch({ type: "load", recipe: storedRecipe, announcement: "Your last working palette was restored." });
         setAssignments(suggestRoleAssignments(storedRecipe.colors));
+        setIsContrastRepaired(false);
       }
       setStorageReady(true);
     });
@@ -130,6 +157,7 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
       if (!storedRecipe) return;
       dispatch({ type: "load", recipe: storedRecipe, announcement: "The working palette was updated from another tab." });
       setAssignments(suggestRoleAssignments(storedRecipe.colors));
+      setIsContrastRepaired(false);
     };
     window.addEventListener("storage", syncCurrentPalette);
     return () => {
@@ -215,9 +243,20 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
   const copyExport = async () => {
     try {
       await navigator.clipboard.writeText(exportText);
-      showCopyConfirmation("export", `${exportFormat.toUpperCase()} export copied.`);
+      showCopyConfirmation("export", `${exportFormatLabel(exportFormat)} copied.`);
     } catch {
       dispatch({ type: "error", message: "The export could not be copied. Check this browser's clipboard permissions and try again." });
+    }
+  };
+  const downloadPalettePng = async () => {
+    try {
+      await downloadPng(state.recipe.colors);
+      dispatch({ type: "announce", message: "4K PNG downloaded." });
+    } catch (error) {
+      dispatch({
+        type: "error",
+        message: error instanceof Error ? error.message : "The palette image could not be downloaded.",
+      });
     }
   };
   const reset = () => {
@@ -225,12 +264,32 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
     dispatch({ type: "load", recipe: DEFAULT_PALETTE_RECIPE });
     dispatch({ type: "error", message: undefined });
     setAssignments(suggestRoleAssignments(DEFAULT_PALETTE_RECIPE.colors));
+    setIsContrastRepaired(false);
   };
   const loadSavedPalette = (palette: SavedPaletteV1) => {
     window.history.replaceState({}, "", "/");
     writeCurrentPalette(window.localStorage, palette.recipe);
     commit(palette.recipe, `${palette.name} loaded.`);
     setAssignments(suggestRoleAssignments(palette.recipe.colors));
+    setIsContrastRepaired(false);
+  };
+  const repairContrast = () => {
+    const repairedTheme = repairThemeContrast(baseTheme);
+    const repairedCount = baseTheme.unresolvedViolations.length - repairedTheme.unresolvedViolations.length;
+    setIsContrastRepaired(true);
+    dispatch({
+      type: "announce",
+      message: repairedTheme.unresolvedViolations.length
+        ? `${repairedCount} role pairs fixed and handoff values updated. ${repairedTheme.unresolvedViolations.length} still need attention.`
+        : `${repairedCount} role pairs fixed. Handoff values updated. All tested pairs now meet their thresholds.`,
+    });
+  };
+  const undoContrastRepair = () => {
+    setIsContrastRepaired(false);
+    dispatch({
+      type: "announce",
+      message: `Automatic contrast fixes removed. ${baseTheme.unresolvedViolations.length} role pairs need attention.`,
+    });
   };
 
   return (
@@ -302,7 +361,7 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
           </div>
           <div className="next-step-bar">
             <div><span>Palette feels right?</span><p>Map it to roles, ramps, modes, and contrast pairs.</p></div>
-            <Button onClick={() => { setAssignments(suggestRoleAssignments(state.recipe.colors)); dispatch({ type: "view", view: "system" }); }}>Make it usable <ArrowRightIcon data-icon="inline-end"/></Button>
+            <Button onClick={() => { setAssignments(suggestRoleAssignments(state.recipe.colors)); setIsContrastRepaired(false); dispatch({ type: "view", view: "system" }); }}>Make it usable <ArrowRightIcon data-icon="inline-end"/></Button>
           </div>
         </div>
       ) : (
@@ -312,7 +371,7 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
             {(Object.keys(assignments) as Array<keyof RoleAssignments>).map((role) => (
               <Field key={role}>
                 <FieldLabel htmlFor={`role-${role}`}>{role}</FieldLabel>
-                <Select value={String(assignments[role])} onValueChange={(selected) => setAssignments((value) => ({ ...value, [role]: Number(selected) }))}>
+                <Select value={String(assignments[role])} onValueChange={(selected) => { setAssignments((value) => ({ ...value, [role]: Number(selected) })); setIsContrastRepaired(false); }}>
                   <SelectTrigger id={`role-${role}`}><SelectValue /></SelectTrigger>
                   <SelectContent>{state.recipe.colors.map((color, index) => <SelectItem value={String(index)} key={`${role}-${color}`}>{color}</SelectItem>)}</SelectContent>
                 </Select>
@@ -324,20 +383,20 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
           <div className="system-output">
             <section className="system-section" aria-labelledby="ramps-title">
               <div className="section-heading"><div><p className="eyebrow">Primitives</p><h2 id="ramps-title">Eight coordinated ramps</h2></div><p>Each row runs from 50 to 950 in perceptual lightness order.</p></div>
-              <div className="ramp-table">
-                {Object.entries(theme.ramps).map(([name, ramp]) => <div className="ramp-row" key={name}><strong>{name}</strong><div>{RAMP_STEPS.map((step) => <span key={step} style={{ background: ramp[step] }} title={`${name} ${step}: ${ramp[step]}`}><i>{step}</i></span>)}</div></div>)}
+              <div className="ramp-table" role="region" aria-label="Primitive color ramps" tabIndex={0}>
+                {Object.entries(theme.ramps).map(([name, ramp]) => <div className="ramp-row" key={name}><strong>{name}</strong><div>{RAMP_STEPS.map((step) => <span className="ramp-cell" key={step} title={`${name} ${step}: ${ramp[step]}`}><span className="ramp-swatch" style={{ background: ramp[step] }} /><span className="ramp-step">{step}</span></span>)}</div></div>)}
               </div>
             </section>
             <section className="system-section" aria-labelledby="contrast-title">
-              <div className="section-heading"><div><p className="eyebrow">Pair audit</p><h2 id="contrast-title">Contrast is checked in context.</h2></div><p>{theme.unresolvedViolations.length ? `${theme.unresolvedViolations.length} role pairs need attention.` : "All tested role pairs meet their stated threshold."}</p></div>
+              <div className="section-heading"><div><p className="eyebrow">Pair audit</p><h2 id="contrast-title">Contrast is checked in context.</h2></div><div className="pair-audit-summary"><p>{theme.unresolvedViolations.length ? `${theme.unresolvedViolations.length} role pairs need attention.` : isContrastRepaired ? "All tested role pairs meet their stated threshold. Handoff values updated." : "All tested role pairs meet their stated threshold."}</p>{baseTheme.unresolvedViolations.length > 0 && <Button variant="outline" aria-pressed={isContrastRepaired} onClick={isContrastRepaired ? undoContrastRepair : repairContrast}>{isContrastRepaired ? <UndoArrowIcon data-icon="inline-start" aria-hidden="true"/> : <SparkIcon data-icon="inline-start"/>}{isContrastRepaired ? "Undo fixes" : `Fix ${theme.unresolvedViolations.length} pair${theme.unresolvedViolations.length === 1 ? "" : "s"}`}</Button>}</div></div>
               <div className="contrast-grid">
                 {(["light", "dark"] as const).map((mode) => <div className="contrast-panel" key={mode}><h3>{mode} mode</h3>{theme.contrast[mode].map((result) => <div className="contrast-row" key={result.id}><span className="contrast-sample" style={{ color: result.foreground, background: result.background }}>Aa</span><span><strong>{result.foregroundRole}</strong><small>on {result.backgroundRole}</small></span><Badge variant={result.passes ? "success" : "destructive"}>{result.passes ? <CheckIcon/> : <AlertIcon/>}{result.ratio}:1</Badge></div>)}</div>)}
               </div>
             </section>
             <section className="system-section export-section" aria-labelledby="export-title">
               <div className="section-heading"><div><p className="eyebrow">Handoff</p><h2 id="export-title">Export without translation work.</h2></div></div>
-              <div className="export-toolbar"><Field><FieldLabel htmlFor="export-format">Format</FieldLabel><Select value={exportFormat} onValueChange={(value) => setExportFormat(value as ExportFormat)}><SelectTrigger id="export-format"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="css">CSS variables</SelectItem><SelectItem value="tailwind">Tailwind v4</SelectItem><SelectItem value="dtcg">DTCG JSON</SelectItem><SelectItem value="json">Plain JSON</SelectItem><SelectItem value="svg">SVG palette</SelectItem></SelectContent></Select></Field><Button variant="outline" data-copy-state={copyConfirmation === "export" ? "copied" : "idle"} onClick={copyExport}>{copyConfirmation === "export" ? <CheckIcon data-icon="inline-start"/> : <CopyIcon data-icon="inline-start"/>}{copyConfirmation === "export" ? "Copied" : "Copy"}</Button><Button onClick={() => download(`clove-colors.${exportFormat === "dtcg" || exportFormat === "json" ? "json" : exportFormat === "tailwind" || exportFormat === "css" ? "css" : "svg"}`, exportText, exportFormat === "svg" ? "image/svg+xml" : "text/plain")}><DownloadIcon data-icon="inline-start"/>Download</Button><Button variant="outline" onClick={() => downloadPng(state.recipe.colors)}><DownloadIcon data-icon="inline-start"/>PNG</Button></div>
-              <pre className="code-preview"><code>{exportText.slice(0, 8000)}</code></pre>
+              <div className="export-toolbar"><Field><FieldLabel htmlFor="export-format">Format</FieldLabel><Select value={exportFormat} onValueChange={(value) => setExportFormat(value as ExportFormat)}><SelectTrigger id="export-format"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="css">CSS variables (OKLCH)</SelectItem><SelectItem value="css-hex">CSS variables (Hex)</SelectItem><SelectItem value="tailwind">Tailwind v4</SelectItem><SelectItem value="dtcg">DTCG JSON</SelectItem><SelectItem value="json">Plain JSON</SelectItem><SelectItem value="svg">SVG palette</SelectItem></SelectContent></Select></Field><Button variant="outline" data-copy-state={copyConfirmation === "export" ? "copied" : "idle"} onClick={copyExport}>{copyConfirmation === "export" ? <CheckIcon data-icon="inline-start"/> : <CopyIcon data-icon="inline-start"/>}{copyConfirmation === "export" ? "Copied" : "Copy"}</Button><Button onClick={() => download(`clove-colors.${exportFileExtension(exportFormat)}`, exportText, exportFormat === "svg" ? "image/svg+xml" : "text/plain")}><DownloadIcon data-icon="inline-start"/>Download</Button><Button variant="outline" onClick={downloadPalettePng}><DownloadIcon data-icon="inline-start"/>PNG</Button></div>
+              <pre className="code-preview" aria-label="Export preview" tabIndex={0}><code>{exportText}</code></pre>
             </section>
           </div>
         </div>

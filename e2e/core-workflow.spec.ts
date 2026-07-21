@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
@@ -18,6 +19,56 @@ test("generator to system to visualizer", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Palette visualizer" })).toBeVisible();
   await page.getByRole("tab", { name: "dashboard" }).click();
   await expect(page.getByRole("heading", { name: /good afternoon/i })).toBeVisible();
+});
+
+test("system ramp labels remain visible and failing pairs can be repaired", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /make it usable/i }).click();
+
+  const firstRamp = page.locator(".ramp-row").first();
+  const firstLabel = firstRamp.locator(".ramp-step").first();
+  const secondRampSwatch = page.locator(".ramp-row").nth(1).locator(".ramp-swatch").first();
+  const [labelBox, nextSwatchBox] = await Promise.all([firstLabel.boundingBox(), secondRampSwatch.boundingBox()]);
+  expect(labelBox).not.toBeNull();
+  expect(nextSwatchBox).not.toBeNull();
+  expect(labelBox!.y + labelBox!.height).toBeLessThanOrEqual(nextSwatchBox!.y);
+
+  const originalHandoff = await page.getByLabel("Export preview").textContent();
+  await page.getByRole("button", { name: /fix \d+ pairs/i }).click();
+  await expect(page.getByText("All tested role pairs meet their stated threshold. Handoff values updated.")).toBeVisible();
+  await expect(page.locator('.contrast-row [data-variant="destructive"]')).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Undo fixes" })).toHaveAttribute("aria-pressed", "true");
+  const updatedHandoff = await page.getByLabel("Export preview").textContent();
+  expect(updatedHandoff).not.toBe(originalHandoff);
+  expect(updatedHandoff).toContain("oklch(");
+  expect(updatedHandoff).not.toMatch(/--clove-[^:]+: #[0-9A-F]{6};/);
+  const accessibility = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  expect(accessibility.violations).toEqual([]);
+
+  const cssDownloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  const cssDownload = await cssDownloadPromise;
+  const cssPath = await cssDownload.path();
+  expect(cssDownload.suggestedFilename()).toBe("clove-colors.css");
+  expect(cssPath).not.toBeNull();
+  expect(await readFile(cssPath!, "utf8")).toBe(updatedHandoff);
+
+  await page.getByLabel("Format").click();
+  await page.getByRole("option", { name: "CSS variables (Hex)" }).click();
+  const hexHandoff = await page.getByLabel("Export preview").textContent();
+  expect(hexHandoff).toMatch(/--clove-[^:]+: #[0-9A-F]{6};/);
+  expect(hexHandoff).not.toContain("oklch(");
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "PNG", exact: true }).click();
+  const pngDownload = await downloadPromise;
+  const pngPath = await pngDownload.path();
+  expect(pngDownload.suggestedFilename()).toBe("clove-colors-palette.png");
+  expect(pngPath).not.toBeNull();
+  const png = await readFile(pngPath!);
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+  expect(png.readUInt32BE(16)).toBe(3840);
+  expect(png.readUInt32BE(20)).toBe(2160);
 });
 
 test("explore to palette detail to generator", async ({ page }) => {

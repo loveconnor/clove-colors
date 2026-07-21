@@ -118,4 +118,4 @@ export interface Theme {
   unresolvedViolations: ContrastResult[];
 }
 
-export type ExportFormat = "css" | "tailwind" | "dtcg" | "json" | "svg";
+export type ExportFormat = "css" | "css-hex" | "tailwind" | "dtcg" | "json" | "svg";

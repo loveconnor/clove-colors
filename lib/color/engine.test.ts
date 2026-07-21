@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { analyzePaletteQuality, buildTheme, checkContrast, createPaletteRecipe, parseColor, regeneratePalette } from "./engine";
+import { analyzePaletteQuality, buildTheme, checkContrast, createPaletteRecipe, parseColor, regeneratePalette, repairThemeContrast } from "./engine";
 import { decodeRecipe, encodeRecipe } from "./share";
-import { exportDtcg } from "./exports";
+import { exportDtcg, exportSvg } from "./exports";
 
 describe("color engine", () => {
   it("generates deterministically", () => {
@@ -44,6 +44,37 @@ describe("color engine", () => {
     expect(theme.contrast.light).toHaveLength(16);
   });
 
+  it("repairs failing semantic pairs without changing primitive ramps", () => {
+    const theme = buildTheme(["#172A3A", "#246A73", "#5FB49C", "#F3B61F", "#F4F1DE"]);
+    expect(theme.unresolvedViolations.length).toBeGreaterThan(0);
+
+    const repaired = repairThemeContrast(theme);
+
+    expect(repaired.unresolvedViolations).toEqual([]);
+    expect(repaired.ramps).toEqual(theme.ramps);
+    expect(repaired.approvedContrastPairs).toHaveLength(32);
+    expect(repaired.approvedContrastPairs.every((pair) => pair.ratio >= pair.threshold)).toBe(true);
+    (["light", "dark"] as const).forEach((mode) => {
+      theme.contrast[mode].filter((pair) => !pair.passes).forEach((failingPair) => {
+        const repairedPair = repaired.contrast[mode].find((pair) => pair.id === failingPair.id);
+        expect(repairedPair?.passes, `${mode} ${failingPair.id}`).toBe(true);
+        expect(
+          repairedPair?.foreground !== failingPair.foreground || repairedPair?.background !== failingPair.background,
+          `${mode} ${failingPair.id}`,
+        ).toBe(true);
+      });
+    });
+  });
+
+  it("repairs generated palettes across every harmony", () => {
+    for (const harmony of ["free", "monochromatic", "analogous", "complementary", "split-complementary", "triadic", "tetradic"] as const) {
+      for (let seed = 0; seed < 6; seed += 1) {
+        const theme = buildTheme(createPaletteRecipe(5, harmony, seed).colors);
+        expect(repairThemeContrast(theme).unresolvedViolations, `${harmony} seed ${seed}`).toEqual([]);
+      }
+    }
+  });
+
   it("round-trips versioned share state", () => {
     const recipe = createPaletteRecipe(5, "analogous", 99);
     const decoded = decodeRecipe(new URLSearchParams(encodeRecipe(recipe)));
@@ -63,5 +94,18 @@ describe("color engine", () => {
     expect(value.color.primitive.primary[500].$value.colorSpace).toBe("oklch");
     expect(value.color.primitive.primary[500].$value.components).toHaveLength(3);
     expect(value.color.primitive.primary[500].$value.hex).toMatch(/^#[0-9A-F]{6}$/);
+  });
+
+  it("creates an unbranded 4K SVG source for PNG downloads", () => {
+    const svg = exportSvg(["#111111", "#FFFFFF"], "Palette", {
+      width: 3840,
+      height: 2160,
+      includeBranding: false,
+    });
+
+    expect(svg).toContain('width="3840" height="2160"');
+    expect(svg).toContain('viewBox="0 0 3840 2160"');
+    expect(svg).toContain('height="2160" fill="#111111"');
+    expect(svg).not.toContain("Made with Clove Colors");
   });
 });

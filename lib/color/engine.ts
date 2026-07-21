@@ -367,6 +367,130 @@ function auditMode(tokens: SemanticTokens) {
   ];
 }
 
+const FOREGROUND_RAMPS: Partial<Record<string, RampName>> = {
+  "text-primary": "neutral",
+  "text-secondary": "neutral",
+  "border-default": "neutral",
+  "focus-ring": "info",
+  "status-info-text": "info",
+  "status-info-border": "info",
+  "status-success-text": "success",
+  "status-success-border": "success",
+  "status-warning-text": "warning",
+  "status-warning-border": "warning",
+  "status-danger-text": "danger",
+  "status-danger-border": "danger",
+};
+
+const BACKGROUND_RAMPS: Partial<Record<string, RampName>> = {
+  "action-primary": "primary",
+  "action-primary-hover": "primary",
+  "action-primary-active": "primary",
+  "action-secondary": "secondary",
+};
+
+function closestCandidate(candidates: string[], current: string) {
+  return [...candidates].sort(
+    (first, second) =>
+      perceptualDistance(first, current) - perceptualDistance(second, current),
+  )[0];
+}
+
+function coordinatePairRepairs(
+  repaired: SemanticTokens,
+  relationships: ContrastResult[],
+  ramps: Record<RampName, ColorRamp>,
+) {
+  const foregroundRole = relationships[0]?.foregroundRole;
+  if (!foregroundRole) return;
+
+  const options = [repaired[foregroundRole], "#111111", "#FFFFFF"].flatMap((foreground) => {
+    const backgrounds: Record<string, string> = {};
+    let distance = perceptualDistance(foreground, repaired[foregroundRole]);
+
+    for (const relationship of relationships) {
+      const rampName = BACKGROUND_RAMPS[relationship.backgroundRole];
+      if (!rampName) return [];
+      const passingBackgrounds = RAMP_STEPS
+        .map((step) => ramps[rampName][step])
+        .filter((background) => wcagContrast(foreground, background) >= relationship.threshold);
+      const background = closestCandidate(passingBackgrounds, repaired[relationship.backgroundRole]);
+      if (!background) return [];
+      backgrounds[relationship.backgroundRole] = background;
+      distance += perceptualDistance(background, repaired[relationship.backgroundRole]);
+    }
+
+    return [{ foreground, backgrounds, distance }];
+  });
+  const repair = options.sort((first, second) => first.distance - second.distance)[0];
+  if (!repair) return;
+  repaired[foregroundRole] = parseColor(repair.foreground).hex;
+  Object.entries(repair.backgrounds).forEach(([role, color]) => {
+    repaired[role] = parseColor(color).hex;
+  });
+}
+
+function repairModeContrast(
+  tokens: SemanticTokens,
+  ramps: Record<RampName, ColorRamp>,
+) {
+  const repaired = { ...tokens };
+  const failingRoles = new Set(
+    auditMode(tokens)
+      .filter((result) => !result.passes)
+      .map((result) => result.foregroundRole),
+  );
+
+  for (const foregroundRole of failingRoles) {
+    const relationships = auditMode(repaired).filter(
+      (result) => result.foregroundRole === foregroundRole,
+    );
+    const rampName = FOREGROUND_RAMPS[foregroundRole];
+    const roleCandidates = rampName
+      ? RAMP_STEPS.map((step) => ramps[rampName][step])
+      : [];
+    const candidates = [repaired[foregroundRole], ...roleCandidates, "#111111", "#FFFFFF"];
+    const passingCandidates = [...new Set(candidates)].filter((candidate) =>
+      relationships.every((result) =>
+        wcagContrast(candidate, repaired[result.backgroundRole]) >= result.threshold,
+      ),
+    );
+    const closest = closestCandidate(passingCandidates, repaired[foregroundRole]);
+
+    if (closest) {
+      repaired[foregroundRole] = parseColor(closest).hex;
+    } else {
+      coordinatePairRepairs(repaired, relationships, ramps);
+    }
+  }
+
+  return repaired;
+}
+
+function withAuditedModes(
+  theme: Pick<Theme, "schemaVersion" | "ramps" | "assignments">,
+  light: SemanticTokens,
+  dark: SemanticTokens,
+): Theme {
+  const contrast = { light: auditMode(light), dark: auditMode(dark) };
+  const allPairs = [...contrast.light, ...contrast.dark];
+  return {
+    ...theme,
+    modes: { light, dark },
+    contrast,
+    approvedContrastPairs: allPairs.filter((item) => item.passes),
+    unresolvedViolations: allPairs.filter((item) => !item.passes),
+  };
+}
+
+export function repairThemeContrast(theme: Theme): Theme {
+  return withAuditedModes(
+    theme,
+    repairModeContrast(theme.modes.light, theme.ramps),
+    repairModeContrast(theme.modes.dark, theme.ramps),
+  );
+}
+
 export function buildTheme(colors: string[], overrides?: Partial<RoleAssignments>): Theme {
   if (colors.length < 3 || colors.length > 10) throw new Error("A theme needs 3–10 colors.");
   const normalized = colors.map((color) => parseColor(color).hex);
@@ -386,17 +510,11 @@ export function buildTheme(colors: string[], overrides?: Partial<RoleAssignments
   };
   const light = createSemanticMode(ramps, "light");
   const dark = createSemanticMode(ramps, "dark");
-  const contrast = { light: auditMode(light), dark: auditMode(dark) };
-  const allPairs = [...contrast.light, ...contrast.dark];
-  return {
+  return withAuditedModes({
     schemaVersion: 1,
     ramps,
     assignments,
-    modes: { light, dark },
-    contrast,
-    approvedContrastPairs: allPairs.filter((item) => item.passes),
-    unresolvedViolations: allPairs.filter((item) => !item.passes),
-  };
+  }, light, dark);
 }
 
 export function checkContrast(

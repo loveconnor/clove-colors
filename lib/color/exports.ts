@@ -12,13 +12,19 @@ function cssName(value: string) {
 
 export function exportCss(theme: Theme) {
   const primitive = Object.entries(theme.ramps).flatMap(([name, ramp]) =>
-    RAMP_STEPS.flatMap((step) => [
-      `  --clove-${name}-${step}: ${ramp[step]};`,
-      `  --clove-${name}-${step}: ${oklchValue(ramp[step])};`,
-    ]),
+    RAMP_STEPS.map((step) => `  --clove-${name}-${step}: ${oklchValue(ramp[step])};`),
   );
-  const light = Object.entries(theme.modes.light).flatMap(([name, value]) => [`  --clove-${cssName(name)}: ${value};`, `  --clove-${cssName(name)}: ${oklchValue(value)};`]);
-  const dark = Object.entries(theme.modes.dark).flatMap(([name, value]) => [`  --clove-${cssName(name)}: ${value};`, `  --clove-${cssName(name)}: ${oklchValue(value)};`]);
+  const light = Object.entries(theme.modes.light).map(([name, value]) => `  --clove-${cssName(name)}: ${oklchValue(value)};`);
+  const dark = Object.entries(theme.modes.dark).map(([name, value]) => `  --clove-${cssName(name)}: ${oklchValue(value)};`);
+  return [":root {", ...primitive, ...light, "}", "", '[data-theme="dark"] {', ...dark, "}"].join("\n");
+}
+
+export function exportCssHex(theme: Theme) {
+  const primitive = Object.entries(theme.ramps).flatMap(([name, ramp]) =>
+    RAMP_STEPS.map((step) => `  --clove-${name}-${step}: ${ramp[step]};`),
+  );
+  const light = Object.entries(theme.modes.light).map(([name, value]) => `  --clove-${cssName(name)}: ${value};`);
+  const dark = Object.entries(theme.modes.dark).map(([name, value]) => `  --clove-${cssName(name)}: ${value};`);
   return [":root {", ...primitive, ...light, "}", "", '[data-theme="dark"] {', ...dark, "}"].join("\n");
 }
 
@@ -66,20 +72,36 @@ export function exportDtcg(theme: Theme) {
   );
 }
 
-export function exportSvg(colors: string[], title = "Clove Colors palette") {
+interface SvgExportOptions {
+  width?: number;
+  height?: number;
+  includeBranding?: boolean;
+}
+
+export function exportSvg(
+  colors: string[],
+  title = "Clove Colors palette",
+  { width = 1200, height = 675, includeBranding = true }: SvgExportOptions = {},
+) {
   const normalized = colors.map((color) => parseColor(color).hex);
-  const width = 1200;
+  const scale = Math.min(width / 1200, height / 675);
+  const footerHeight = includeBranding ? 45 * scale : 0;
+  const paletteHeight = height - footerHeight;
   const band = width / normalized.length;
   const swatches = normalized.map((color, index) => {
     const text = parseColor(color).luminance > 0.42 ? "#111111" : "#FFFFFF";
-    return `<g><rect x="${index * band}" width="${band + 1}" height="630" fill="${color}"/><text x="${index * band + 24}" y="585" fill="${text}" font-family="ui-monospace, monospace" font-size="22">${color}</text></g>`;
+    return `<g><rect x="${index * band}" width="${band + 1}" height="${paletteHeight}" fill="${color}"/><text x="${index * band + 24 * scale}" y="${paletteHeight - 45 * scale}" fill="${text}" font-family="ui-monospace, monospace" font-size="${22 * scale}">${color}</text></g>`;
   });
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="${title}"><rect width="1200" height="675" fill="#fff"/><title>${title}</title>${swatches.join("")}<text x="24" y="655" fill="#111" font-family="ui-sans-serif, sans-serif" font-size="18">Made with Clove Colors</text></svg>`;
+  const branding = includeBranding
+    ? `<text x="${24 * scale}" y="${height - 20 * scale}" fill="#111" font-family="ui-sans-serif, sans-serif" font-size="${18 * scale}">Made with Clove Colors</text>`
+    : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${title}"><rect width="${width}" height="${height}" fill="#fff"/><title>${title}</title>${swatches.join("")}${branding}</svg>`;
 }
 
 export function exportTheme(theme: Theme, format: ExportFormat) {
   switch (format) {
     case "css": return exportCss(theme);
+    case "css-hex": return exportCssHex(theme);
     case "tailwind": return exportTailwind(theme);
     case "dtcg": return exportDtcg(theme);
     case "json": return JSON.stringify(theme, null, 2);
