@@ -57,7 +57,7 @@ export const curatedPaletteSchema = z.object({
   tags: z.array(z.string().min(1).max(30)).min(1).max(8),
   usageNote: z.string().min(20).max(240),
   recipe: paletteRecipeV1Schema,
-  provenance: z.object({ author: z.literal("Clove Colors"), createdAt: z.string().date(), reviewedAt: z.string().date(), method: z.literal("original-curation") }),
+  provenance: z.object({ author: z.literal("Connor Love"), createdAt: z.string().date(), reviewedAt: z.string().date(), method: z.literal("original-curation") }),
   properties: z.object({ family: z.string().min(1).max(30), temperature: z.enum(["warm", "cool", "mixed"]), chroma: z.enum(["muted", "vivid"]), luminance: z.enum(["light", "dark", "balanced"]), context: z.enum(["product", "brand", "editorial", "data"]) }),
 });
 
