@@ -149,6 +149,14 @@ test("visualizer templates fill the desktop preview canvas", async ({ page }, te
     }, selector);
 
   await expect(frame).toBeVisible();
+  const tabHeights = await page.locator(".template-tabs").evaluate((list) => {
+    return {
+      listHeight: list.getBoundingClientRect().height,
+      triggerHeights: Array.from(list.querySelectorAll<HTMLElement>("[role='tab']"), (trigger) => trigger.getBoundingClientRect().height),
+    };
+  });
+  expect(tabHeights.listHeight).toBe(44);
+  expect(new Set(tabHeights.triggerHeights)).toEqual(new Set([38]));
   expect(await fillRatio(".marketing-preview")).toBeGreaterThanOrEqual(0.99);
 
   await page.getByRole("tab", { name: "dashboard", exact: true }).click();

@@ -55,7 +55,7 @@ export const curatedPalettes: Palette[] = inputs.map((input, index) => curatedPa
     locked: input.colors.map(() => true),
   },
   provenance: {
-    author: "Clove Colors",
+    author: "Connor Love",
     createdAt: "2026-07-21",
     reviewedAt: "2026-07-21",
     method: "original-curation",
