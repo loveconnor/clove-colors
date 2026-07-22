@@ -3,10 +3,12 @@ import { DEFAULT_PALETTE_RECIPE } from "./defaults";
 import {
   createSavedPalette,
   nextPaletteName,
+  readPalettePreviewEnabled,
   readCurrentPalette,
   readSavedPalettes,
   renameSavedPalette,
   writeCurrentPalette,
+  writePalettePreviewEnabled,
   writeSavedPalettes,
 } from "./storage";
 
@@ -42,5 +44,14 @@ describe("local palette storage", () => {
     const palette = createSavedPalette(DEFAULT_PALETTE_RECIPE, [], "one", "2026-07-21T12:00:00.000Z");
     expect(writeSavedPalettes(storage, [palette])).toBe(true);
     expect(readSavedPalettes(storage)).toEqual([palette]);
+  });
+
+  it("round-trips the palette preview preference", () => {
+    const storage = memoryStorage();
+    expect(readPalettePreviewEnabled(storage)).toBe(false);
+    expect(writePalettePreviewEnabled(storage, true)).toBe(true);
+    expect(readPalettePreviewEnabled(storage)).toBe(true);
+    expect(writePalettePreviewEnabled(storage, false)).toBe(true);
+    expect(readPalettePreviewEnabled(storage)).toBe(false);
   });
 });

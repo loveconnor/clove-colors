@@ -4,6 +4,8 @@ import type { PaletteRecipeV1, SavedPaletteV1 } from "./types";
 
 export const CURRENT_PALETTE_STORAGE_KEY = "clove-colors:current-palette:v1";
 export const SAVED_PALETTES_STORAGE_KEY = "clove-colors:saved-palettes:v1";
+export const PALETTE_PREVIEW_STORAGE_KEY = "clove-colors:palette-preview:v1";
+export const CURRENT_PALETTE_CHANGED_EVENT = "clove-colors:current-palette-change";
 export const MAX_SAVED_PALETTES = 50;
 
 type BrowserStorage = Pick<Storage, "getItem" | "setItem">;
@@ -27,6 +29,26 @@ export function writeCurrentPalette(storage: BrowserStorage, recipe: PaletteReci
   if (!parsed.success) return false;
   try {
     storage.setItem(CURRENT_PALETTE_STORAGE_KEY, JSON.stringify(parsed.data));
+    if (typeof window !== "undefined" && storage === window.localStorage) {
+      window.dispatchEvent(new CustomEvent(CURRENT_PALETTE_CHANGED_EVENT, { detail: parsed.data }));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readPalettePreviewEnabled(storage: BrowserStorage): boolean {
+  try {
+    return storage.getItem(PALETTE_PREVIEW_STORAGE_KEY) === "enabled";
+  } catch {
+    return false;
+  }
+}
+
+export function writePalettePreviewEnabled(storage: BrowserStorage, isEnabled: boolean): boolean {
+  try {
+    storage.setItem(PALETTE_PREVIEW_STORAGE_KEY, isEnabled ? "enabled" : "disabled");
     return true;
   } catch {
     return false;

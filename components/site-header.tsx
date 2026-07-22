@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PalettePreviewToggle } from "./palette-preview-toggle";
 
 export function SiteHeader() {
   return (
@@ -13,6 +14,9 @@ export function SiteHeader() {
         <Link href="/visualize">Visualize</Link>
         <Link href="/docs/mcp">MCP</Link>
       </nav>
+      <div className="site-header__preview">
+        <PalettePreviewToggle />
+      </div>
     </header>
   );
 }
