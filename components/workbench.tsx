@@ -20,19 +20,25 @@ import { Kbd } from "./ui/kbd";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
 type View = "palette" | "system";
+interface WorkbenchSnapshot {
+  recipe: PaletteRecipeV1;
+  assignments: RoleAssignments;
+}
 interface WorkbenchState {
   recipe: PaletteRecipeV1;
-  past: PaletteRecipeV1[];
-  future: PaletteRecipeV1[];
+  assignments: RoleAssignments;
+  past: WorkbenchSnapshot[];
+  future: WorkbenchSnapshot[];
   view: View;
   announcement: string;
   error?: string;
 }
 type Action =
-  | { type: "commit"; recipe: PaletteRecipeV1; announcement: string }
-  | { type: "load"; recipe: PaletteRecipeV1; announcement?: string }
+  | { type: "commit"; recipe: PaletteRecipeV1; assignments?: RoleAssignments; announcement: string }
+  | { type: "load"; recipe: PaletteRecipeV1; assignments: RoleAssignments; announcement?: string }
   | { type: "undo" }
   | { type: "redo" }
+  | { type: "assignments"; assignments: RoleAssignments }
   | { type: "view"; view: View }
   | { type: "announce"; message: string }
   | { type: "error"; message?: string };
@@ -43,19 +49,71 @@ function freshRecipeSeed() {
   return value[0] & 0x7fffffff;
 }
 
+function currentSnapshot(state: WorkbenchState): WorkbenchSnapshot {
+  return { recipe: state.recipe, assignments: state.assignments };
+}
+
+function remapAssignmentsAfterRemoval(
+  assignments: RoleAssignments,
+  removedIndex: number,
+  remainingColors: string[],
+): RoleAssignments {
+  const suggestions = suggestRoleAssignments(remainingColors);
+  const remap = (role: keyof RoleAssignments) => {
+    const assignedIndex = assignments[role];
+    if (assignedIndex === removedIndex) return suggestions[role];
+    return assignedIndex > removedIndex ? assignedIndex - 1 : assignedIndex;
+  };
+
+  return {
+    primary: remap("primary"),
+    secondary: remap("secondary"),
+    accent: remap("accent"),
+    neutral: remap("neutral"),
+  };
+}
+
+function remapAssignmentsAfterMove(
+  assignments: RoleAssignments,
+  sourceIndex: number,
+  targetIndex: number,
+): RoleAssignments {
+  const remap = (assignedIndex: number) => {
+    if (assignedIndex === sourceIndex) return targetIndex;
+    if (assignedIndex === targetIndex) return sourceIndex;
+    return assignedIndex;
+  };
+
+  return {
+    primary: remap(assignments.primary),
+    secondary: remap(assignments.secondary),
+    accent: remap(assignments.accent),
+    neutral: remap(assignments.neutral),
+  };
+}
+
 function reducer(state: WorkbenchState, action: Action): WorkbenchState {
   switch (action.type) {
     case "commit":
-      return { ...state, recipe: action.recipe, past: [...state.past, state.recipe].slice(-20), future: [], announcement: action.announcement, error: undefined };
-    case "load": return { ...state, recipe: action.recipe, past: [], future: [], announcement: action.announcement ?? "Shared palette loaded.", error: undefined };
+      return {
+        ...state,
+        recipe: action.recipe,
+        assignments: action.assignments ?? state.assignments,
+        past: [...state.past, currentSnapshot(state)].slice(-20),
+        future: [],
+        announcement: action.announcement,
+        error: undefined,
+      };
+    case "load": return { ...state, recipe: action.recipe, assignments: action.assignments, past: [], future: [], announcement: action.announcement ?? "Shared palette loaded.", error: undefined };
     case "undo": {
       const previous = state.past.at(-1);
-      return previous ? { ...state, recipe: previous, past: state.past.slice(0, -1), future: [state.recipe, ...state.future].slice(0, 20), announcement: "Last palette change undone." } : state;
+      return previous ? { ...state, ...previous, past: state.past.slice(0, -1), future: [currentSnapshot(state), ...state.future].slice(0, 20), announcement: "Last palette change undone." } : state;
     }
     case "redo": {
       const next = state.future[0];
-      return next ? { ...state, recipe: next, past: [...state.past, state.recipe].slice(-20), future: state.future.slice(1), announcement: "Palette change restored." } : state;
+      return next ? { ...state, ...next, past: [...state.past, currentSnapshot(state)].slice(-20), future: state.future.slice(1), announcement: "Palette change restored." } : state;
     }
+    case "assignments": return { ...state, assignments: action.assignments };
     case "view": return { ...state, view: action.view, announcement: action.view === "system" ? "System view opened." : "Palette view opened." };
     case "announce": return { ...state, announcement: action.message };
     case "error": return { ...state, error: action.message };
@@ -122,15 +180,14 @@ async function downloadPng(colors: string[]) {
 
 export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError, preferInitialRecipe = false }: { initialRecipe?: PaletteRecipeV1; initialError?: string; preferInitialRecipe?: boolean }) {
   const shouldPreferInitialRecipe = preferInitialRecipe || Boolean(initialError);
-  const [state, dispatch] = useReducer(reducer, { recipe: initialRecipe, past: [], future: [], view: "palette", announcement: shouldPreferInitialRecipe && !initialError ? "Shared palette loaded." : "", error: initialError });
-  const [assignments, setAssignments] = useState<RoleAssignments>(() => suggestRoleAssignments(initialRecipe.colors));
+  const [state, dispatch] = useReducer(reducer, { recipe: initialRecipe, assignments: suggestRoleAssignments(initialRecipe.colors), past: [], future: [], view: "palette", announcement: shouldPreferInitialRecipe && !initialError ? "Shared palette loaded." : "", error: initialError });
   const [isContrastRepaired, setIsContrastRepaired] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("css");
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [copyConfirmation, setCopyConfirmation] = useState<string>();
   const copyConfirmationTimer = useRef<number | undefined>(undefined);
   const [storageReady, setStorageReady] = useState(shouldPreferInitialRecipe);
-  const baseTheme = useMemo(() => buildTheme(state.recipe.colors, assignments), [state.recipe.colors, assignments]);
+  const baseTheme = useMemo(() => buildTheme(state.recipe.colors, state.assignments), [state.recipe.colors, state.assignments]);
   const theme = useMemo(() => isContrastRepaired ? repairThemeContrast(baseTheme) : baseTheme, [baseTheme, isContrastRepaired]);
   const exportText = useMemo(() => exportTheme(theme, exportFormat), [theme, exportFormat]);
 
@@ -144,8 +201,7 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
       if (cancelled) return;
       const storedRecipe = readCurrentPalette(window.localStorage);
       if (storedRecipe) {
-        dispatch({ type: "load", recipe: storedRecipe, announcement: "Your last working palette was restored." });
-        setAssignments(suggestRoleAssignments(storedRecipe.colors));
+        dispatch({ type: "load", recipe: storedRecipe, assignments: suggestRoleAssignments(storedRecipe.colors), announcement: "Your last working palette was restored." });
         setIsContrastRepaired(false);
       }
       setStorageReady(true);
@@ -155,8 +211,7 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
       if (event.key !== CURRENT_PALETTE_STORAGE_KEY) return;
       const storedRecipe = readCurrentPalette(window.localStorage);
       if (!storedRecipe) return;
-      dispatch({ type: "load", recipe: storedRecipe, announcement: "The working palette was updated from another tab." });
-      setAssignments(suggestRoleAssignments(storedRecipe.colors));
+      dispatch({ type: "load", recipe: storedRecipe, assignments: suggestRoleAssignments(storedRecipe.colors), announcement: "The working palette was updated from another tab." });
       setIsContrastRepaired(false);
     };
     window.addEventListener("storage", syncCurrentPalette);
@@ -189,7 +244,7 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [randomize]);
 
-  const commit = (recipe: PaletteRecipeV1, message: string) => dispatch({ type: "commit", recipe, announcement: message });
+  const commit = (recipe: PaletteRecipeV1, message: string, assignments?: RoleAssignments) => dispatch({ type: "commit", recipe, assignments, announcement: message });
   const changeHarmony = (harmony: PaletteRecipeV1["harmony"]) => {
     const lockedColors = state.recipe.colors.flatMap((color, index) => state.recipe.locked[index] ? [{ index, color }] : []);
     commit(createPaletteRecipe(state.recipe.colors.length, harmony, freshRecipeSeed(), lockedColors), `${harmony} harmony applied.`);
@@ -202,7 +257,11 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
     const locked = [...state.recipe.locked];
     [colors[index], colors[target]] = [colors[target], colors[index]];
     [locked[index], locked[target]] = [locked[target], locked[index]];
-    commit({ ...state.recipe, colors, locked }, `Color ${index + 1} moved ${direction < 0 ? "left" : "right"}.`);
+    commit(
+      { ...state.recipe, colors, locked },
+      `Color ${index + 1} moved ${direction < 0 ? "left" : "right"}.`,
+      remapAssignmentsAfterMove(state.assignments, index, target),
+    );
   };
   const editColor = (index: number, input: string) => {
     try {
@@ -224,7 +283,12 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
   };
   const removeColorAt = (index: number) => {
     if (state.recipe.colors.length <= 3) return;
-    commit({ ...state.recipe, colors: state.recipe.colors.filter((_, item) => item !== index), locked: state.recipe.locked.filter((_, item) => item !== index) }, `Color ${index + 1} removed.`);
+    const colors = state.recipe.colors.filter((_, item) => item !== index);
+    commit(
+      { ...state.recipe, colors, locked: state.recipe.locked.filter((_, item) => item !== index) },
+      `Color ${index + 1} removed.`,
+      remapAssignmentsAfterRemoval(state.assignments, index, colors),
+    );
   };
   const showCopyConfirmation = (target: string, message: string) => {
     window.clearTimeout(copyConfirmationTimer.current);
@@ -261,16 +325,14 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
   };
   const reset = () => {
     window.history.replaceState({}, "", "/");
-    dispatch({ type: "load", recipe: DEFAULT_PALETTE_RECIPE });
+    dispatch({ type: "load", recipe: DEFAULT_PALETTE_RECIPE, assignments: suggestRoleAssignments(DEFAULT_PALETTE_RECIPE.colors) });
     dispatch({ type: "error", message: undefined });
-    setAssignments(suggestRoleAssignments(DEFAULT_PALETTE_RECIPE.colors));
     setIsContrastRepaired(false);
   };
   const loadSavedPalette = (palette: SavedPaletteV1) => {
     window.history.replaceState({}, "", "/");
     writeCurrentPalette(window.localStorage, palette.recipe);
-    commit(palette.recipe, `${palette.name} loaded.`);
-    setAssignments(suggestRoleAssignments(palette.recipe.colors));
+    commit(palette.recipe, `${palette.name} loaded.`, suggestRoleAssignments(palette.recipe.colors));
     setIsContrastRepaired(false);
   };
   const repairContrast = () => {
@@ -361,17 +423,17 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
           </div>
           <div className="next-step-bar">
             <div><span>Palette feels right?</span><p>Map it to roles, ramps, modes, and contrast pairs.</p></div>
-            <Button onClick={() => { setAssignments(suggestRoleAssignments(state.recipe.colors)); setIsContrastRepaired(false); dispatch({ type: "view", view: "system" }); }}>Make it usable <ArrowRightIcon data-icon="inline-end"/></Button>
+            <Button onClick={() => { dispatch({ type: "assignments", assignments: suggestRoleAssignments(state.recipe.colors) }); setIsContrastRepaired(false); dispatch({ type: "view", view: "system" }); }}>Make it usable <ArrowRightIcon data-icon="inline-end"/></Button>
           </div>
         </div>
       ) : (
         <div className="system-workspace">
           <aside className="system-inspector" aria-label="Role assignments">
             <div><p className="eyebrow">Automatic mapping</p><h2>Give every color a job.</h2><p>Suggestions are based on chroma and distance. You remain in control.</p></div>
-            {(Object.keys(assignments) as Array<keyof RoleAssignments>).map((role) => (
+            {(Object.keys(state.assignments) as Array<keyof RoleAssignments>).map((role) => (
               <Field key={role}>
                 <FieldLabel htmlFor={`role-${role}`}>{role}</FieldLabel>
-                <Select value={String(assignments[role])} onValueChange={(selected) => { setAssignments((value) => ({ ...value, [role]: Number(selected) })); setIsContrastRepaired(false); }}>
+                <Select value={String(state.assignments[role])} onValueChange={(selected) => { dispatch({ type: "assignments", assignments: { ...state.assignments, [role]: Number(selected) } }); setIsContrastRepaired(false); }}>
                   <SelectTrigger id={`role-${role}`}><SelectValue /></SelectTrigger>
                   <SelectContent>{state.recipe.colors.map((color, index) => <SelectItem value={String(index)} key={`${role}-${color}`}>{color}</SelectItem>)}</SelectContent>
                 </Select>

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_PALETTE_RECIPE } from "@/lib/color/defaults";
-import { buildTheme, repairThemeContrast } from "@/lib/color/engine";
+import { buildTheme, repairThemeContrast, suggestRoleAssignments } from "@/lib/color/engine";
 import { exportTheme } from "@/lib/color/exports";
 import { CURRENT_PALETTE_STORAGE_KEY } from "@/lib/color/storage";
 import { Workbench } from "./workbench";
@@ -30,6 +30,46 @@ describe("Workbench", () => {
     fireEvent.click(screen.getByRole("button", { name: /make it usable/i }));
     expect(screen.getByRole("heading", { name: /eight coordinated ramps/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /contrast is checked in context/i })).toBeInTheDocument();
+  });
+
+  it("keeps role assignments inside the palette when colors are removed", () => {
+    render(<Workbench />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove last color" }));
+
+    expect(screen.getByText("4 colors")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "2. System" }));
+    for (const role of Object.keys(suggestRoleAssignments(DEFAULT_PALETTE_RECIPE.colors))) {
+      expect(screen.getByLabelText(role)).toHaveTextContent(/^#[0-9A-F]{6}$/);
+    }
+  });
+
+  it("preserves surviving role mappings through removal, undo, and redo", () => {
+    const originalAssignments = suggestRoleAssignments(DEFAULT_PALETTE_RECIPE.colors);
+    const assignedIndexes = new Set(Object.values(originalAssignments));
+    const removedIndex = DEFAULT_PALETTE_RECIPE.colors.findIndex((_, index) => !assignedIndexes.has(index));
+    const removedColor = DEFAULT_PALETTE_RECIPE.colors[removedIndex];
+    const expectOriginalRoleColors = () => {
+      for (const [role, index] of Object.entries(originalAssignments)) {
+        expect(screen.getByLabelText(role)).toHaveTextContent(DEFAULT_PALETTE_RECIPE.colors[index]);
+      }
+    };
+
+    expect(removedIndex).toBeGreaterThanOrEqual(0);
+    render(<Workbench />);
+    fireEvent.click(screen.getByRole("button", { name: `Remove ${removedColor}` }));
+    fireEvent.click(screen.getByRole("button", { name: "2. System" }));
+    expectOriginalRoleColors();
+
+    fireEvent.click(screen.getByRole("button", { name: "1. Palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: "2. System" }));
+    expectOriginalRoleColors();
+
+    fireEvent.click(screen.getByRole("button", { name: "1. Palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+    fireEvent.click(screen.getByRole("button", { name: "2. System" }));
+    expectOriginalRoleColors();
   });
 
   it("fixes role pairs that need attention", () => {
