@@ -31,7 +31,7 @@ export function PalettePreviewToggle() {
       setRecipe((event as CustomEvent<PaletteRecipeV1>).detail);
     };
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === CURRENT_PALETTE_STORAGE_KEY) {
+      if (event.key === null || event.key === CURRENT_PALETTE_STORAGE_KEY) {
         setRecipe(readCurrentPalette(window.localStorage) ?? DEFAULT_PALETTE_RECIPE);
       }
       if (event.key === null || event.key === PALETTE_PREVIEW_STORAGE_KEY) {
@@ -76,15 +76,15 @@ export function PalettePreviewToggle() {
     <Button
       className="palette-preview-toggle"
       type="button"
-      variant="outline"
-      size="lg"
+      variant="ghost"
+      title={isEnabled ? "Restore default site colors" : "Apply the current palette to Clove Colors"}
       aria-pressed={isEnabled}
       onClick={togglePreview}
     >
       <span className="palette-preview-swatches" aria-hidden="true">
         {recipe.colors.slice(0, 4).map((color, index) => <i key={`${color}-${index}`} style={{ background: color }} />)}
       </span>
-      <span>{isEnabled ? "Palette on" : "Preview palette"}</span>
+      <span>{isEnabled ? "Theme on" : "Try as theme"}</span>
     </Button>
   );
 }

@@ -18,7 +18,7 @@ export function encodeRecipe(recipe: PaletteRecipeV1) {
 export function decodeRecipe(params: URLSearchParams): ShareDecodeResult {
   if (!params.has("v")) return {};
   if (params.get("v") !== "1") {
-    return { error: "This share link uses a newer format. The original URL has been left unchanged." };
+    return { error: "This share link uses a newer format that this version can’t open. You’re seeing the starter palette, and the link itself is unchanged." };
   }
   const colors = (params.get("colors") ?? "")
     .split("-")

@@ -1,0 +1,21 @@
+.code-example {
+  background: var(--paper-raised); border: 1px solid var(--line);
+  border-radius: 1rem; box-shadow: 0 2px 4px #00000005; color: var(--ink);
+}
+.code-example pre {
+  white-space: pre-wrap; overflow-wrap: anywhere; padding: 1.25rem 1.5rem 1.25rem 3.25rem;
+  font: .875rem/1.75 var(--hui-font-mono); letter-spacing: -.01em; counter-reset: line;
+}
+.code-example pre code { font: inherit; }
+.example-line { position: relative; counter-increment: line; }
+.example-line::before {
+  content: counter(line); position: absolute; right: calc(100% + 1.25rem); color: var(--ink-muted);
+  font-size: .75rem; line-height: 1.53125rem; user-select: none;
+}
+.example-key { color: var(--code-key, color-mix(in oklab, #2255cf 78%, var(--ink))); }
+.example-string { color: var(--code-string, color-mix(in oklab, #098458 72%, var(--ink))); }
+.example-number { color: var(--code-number, color-mix(in oklab, #a54524 80%, var(--ink))); }
+@media (max-width: 640px) {
+  .code-example pre { padding: 1rem; font-size: .8125rem; }
+  .example-line::before { content: none; }
+}

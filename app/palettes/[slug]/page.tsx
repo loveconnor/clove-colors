@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { PaletteStrip } from "@/components/palette-strip";
-import { Badge } from "@/components/ui/badge";
+import { ModeSummary } from "@/components/contrast-panel";
+import { thumbnailColors } from "@/components/previews/paint";
+import { PaletteArt } from "@/components/palette-art";
+import { PaletteSections } from "@/components/palette-sections";
+import { PaletteValues } from "@/components/palette-values";
+import { paletteTemplate, previewUrl, templateLabels } from "@/lib/palette-templates";
+import { ArrowLeftIcon, ForwardIcon, templateIcons } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { buildTheme } from "@/lib/color/engine";
 import { encodeRecipe } from "@/lib/color/share";
@@ -25,8 +30,8 @@ export default async function PalettePage({ params }: { params: Promise<{ slug: 
   const palette = getPalette((await params).slug);
   if (!palette) notFound();
   const theme = buildTheme(palette.recipe.colors);
-  const passed = [...theme.contrast.light, ...theme.contrast.dark].filter((result) => result.passes).length;
-  const total = theme.contrast.light.length + theme.contrast.dark.length;
+  const template = paletteTemplate(palette);
+  const TemplateIcon = templateIcons[template];
   const query = encodeRecipe(palette.recipe);
   const breadcrumb = {
     "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
@@ -36,10 +41,53 @@ export default async function PalettePage({ params }: { params: Promise<{ slug: 
   };
   return <main id="main-content" className="page-shell palette-detail-page">
     <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumb) }} />
-    <header className="detail-hero"><p className="eyebrow">Original palette · {palette.properties?.context}</p><h1>{palette.name}</h1><div className="detail-meta"><ul className="tag-list">{palette.tags?.map((tag) => <li key={tag}><Badge variant="outline">{tag}</Badge></li>)}</ul><div className="detail-actions"><Button asChild variant="outline"><Link href={`/?${query}`}>Open in generator</Link></Button><Button asChild><Link href={`/visualize?${query}`}>Preview interfaces</Link></Button></div></div></header>
-    <PaletteStrip colors={palette.recipe.colors} />
-    <div className="detail-layout"><div className="detail-content"><section><p className="eyebrow">Usage note</p><h2>Where this palette works</h2><p>{palette.usageNote}</p></section><section><p className="eyebrow">Rendered pair audit</p><h2>Contrast, checked role by role</h2><p>This audit checks the semantic roles generated from this palette. It does not claim that every possible color combination is accessible.</p><div className="mini-audit"><article><strong>{passed}/{total}</strong><span>role pairs meet their stated WCAG threshold</span></article><article><strong>{theme.unresolvedViolations.length}</strong><span>pair{theme.unresolvedViolations.length === 1 ? "" : "s"} need an alternative or different assignment</span></article></div></section></div>
-      <aside className="detail-aside"><p className="eyebrow">Provenance</p><h2>Made here, not scraped.</h2><dl className="provenance-list"><div><dt>Author</dt><dd>{palette.provenance?.author}</dd></div><div><dt>Created</dt><dd>{palette.provenance?.createdAt}</dd></div><div><dt>Reviewed</dt><dd>{palette.provenance?.reviewedAt}</dd></div><div><dt>Method</dt><dd>Original curation</dd></div><div><dt>Structure</dt><dd>Free harmony</dd></div></dl></aside>
+    <Link className="back-link" href="/explore"><ArrowLeftIcon/>All palettes</Link>
+    <div className="detail-showcase">
+      <header className="detail-hero">
+        <p><TemplateIcon/>{templateLabels[template]} theme</p>
+        <h1>{palette.name}</h1>
+        <p>{palette.usageNote}</p>
+        <div className="detail-actions">
+          <Button render={<Link href={previewUrl(palette)} />}>Preview {templateLabels[template].toLowerCase()} <ForwardIcon/></Button>
+          <Button variant="outline" render={<Link href={`/?${query}`} />}>Open in generator</Button>
+        </div>
+      </header>
+      <PaletteSections/>
+      <Link className="detail-art" href={previewUrl(palette)} aria-label={`Preview ${palette.name}`}>
+        <PaletteArt palette={palette} colors={thumbnailColors(palette, theme)} />
+      </Link>
+    </div>
+    <PaletteValues colors={palette.recipe.colors}/>
+    <div className="detail-layout">
+      <section>
+        <h2>Palette details</h2>
+        <dl className="detail-list">
+          <div><dt>Use</dt><dd>{palette.properties?.context}</dd></div>
+          <div><dt>Tags</dt><dd>{palette.tags?.join(", ")}</dd></div>
+          <div><dt>Harmony</dt><dd>{palette.recipe.harmony}</dd></div>
+        </dl>
+      </section>
+      <section>
+        <h2>Theme contrast</h2>
+        <ModeSummary mode="light" results={theme.contrast.light}/>
+        <ModeSummary mode="dark" results={theme.contrast.dark}/>
+        <p>Checks cover the generated color pairs only.</p>
+      </section>
+      <aside className="detail-aside">
+        <h2>Original palette</h2>
+        <dl className="detail-list">
+          <div><dt>Curated by</dt><dd>{palette.provenance?.author}</dd></div>
+          <div><dt>Created</dt><dd><PaletteDate date={palette.provenance?.createdAt}/></dd></div>
+          <div><dt>Reviewed</dt><dd><PaletteDate date={palette.provenance?.reviewedAt}/></dd></div>
+        </dl>
+      </aside>
     </div>
   </main>;
+}
+
+function PaletteDate({ date }: { date?: string }) {
+  if (!date) return null;
+  return <time dateTime={date}>{new Date(date).toLocaleDateString("en-US", {
+    month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
+  })}</time>;
 }

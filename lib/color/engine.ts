@@ -280,7 +280,10 @@ function readableText(background: string) {
 }
 
 export function bestTextColor(background: string) {
-  return readableText(parseColor(background).hex);
+  const hex = parseColor(background).hex;
+  const text = readableText(hex);
+  // A narrow band of midtones needs pure black for normal-size labels.
+  return wcagContrast(text, hex) >= 4.5 ? text : "#000000";
 }
 
 function createSemanticMode(
@@ -322,6 +325,15 @@ function createSemanticMode(
   };
 }
 
+function measureContrast(foreground: string, background: string, threshold: number) {
+  const exact = wcagContrast(foreground, background);
+  const passes = exact >= threshold;
+  const rounded = round(exact, 2);
+  // Never display a failing ratio as the threshold it narrowly missed.
+  const ratio = !passes && rounded === threshold ? Math.floor(exact * 100) / 100 : rounded;
+  return { ratio, passes };
+}
+
 function contrastResult(
   tokens: SemanticTokens,
   foregroundRole: string,
@@ -330,8 +342,7 @@ function contrastResult(
 ): ContrastResult {
   const foreground = tokens[foregroundRole];
   const background = tokens[backgroundRole];
-  const ratio = round(wcagContrast(foreground, background), 2);
-  const passes = ratio >= threshold;
+  const { ratio, passes } = measureContrast(foreground, background, threshold);
   const fallback = readableText(background);
   return {
     id: `${foregroundRole}-on-${backgroundRole}`,
@@ -524,14 +535,14 @@ export function checkContrast(
 ) {
   const fg = parseColor(foreground).hex;
   const bg = parseColor(background).hex;
-  const ratio = round(wcagContrast(fg, bg), 2);
+  const { ratio, passes } = measureContrast(fg, bg, threshold);
   const suggestion = readableText(bg);
   return {
     foreground: fg,
     background: bg,
     ratio,
     threshold,
-    passes: ratio >= threshold,
-    suggestion: ratio >= threshold || wcagContrast(suggestion, bg) < threshold ? undefined : suggestion,
+    passes,
+    suggestion: passes || wcagContrast(suggestion, bg) < threshold ? undefined : suggestion,
   };
 }

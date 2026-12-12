@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PalettePreviewToggle } from "./palette-preview-toggle";
+import { SiteNav } from "./site-nav";
 
 export function SiteHeader() {
   return (
@@ -8,12 +9,7 @@ export function SiteHeader() {
         <span className="brand-glyph" aria-hidden="true"><i/><i/><i/><i/></span>
         <span>Clove Colors</span>
       </Link>
-      <nav aria-label="Primary navigation">
-        <Link href="/">Create</Link>
-        <Link href="/explore">Explore</Link>
-        <Link href="/visualize">Visualize</Link>
-        <Link href="/docs/mcp">MCP</Link>
-      </nav>
+      <SiteNav />
       <div className="site-header__preview">
         <PalettePreviewToggle />
       </div>

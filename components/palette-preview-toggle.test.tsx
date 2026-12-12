@@ -18,31 +18,31 @@ describe("PalettePreviewToggle", () => {
     delete document.documentElement.dataset.palettePreview;
   });
 
-  it("applies and removes both site and shadcn theme variables", async () => {
+  it("applies and removes the site theme variables", async () => {
     render(<PalettePreviewToggle />);
-    fireEvent.click(screen.getByRole("button", { name: "Preview palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try as theme" }));
 
     const expected = createThemePreviewVariables(DEFAULT_PALETTE_RECIPE);
     await waitFor(() => expect(document.documentElement.dataset.palettePreview).toBe("enabled"));
     expect(document.documentElement.style.getPropertyValue("--paper")).toBe(expected["--paper"]);
-    expect(document.documentElement.style.getPropertyValue("--primary")).toBe(expected["--primary"]);
-    expect(screen.getByRole("button", { name: "Palette on" })).toHaveAttribute("aria-pressed", "true");
+    expect(document.documentElement.style.getPropertyValue("--signal")).toBe(expected["--signal"]);
+    expect(screen.getByRole("button", { name: "Theme on" })).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(screen.getByRole("button", { name: "Palette on" }));
+    fireEvent.click(screen.getByRole("button", { name: "Theme on" }));
     await waitFor(() => expect(document.documentElement.dataset.palettePreview).toBeUndefined());
     expect(document.documentElement.style.getPropertyValue("--paper")).toBe("");
-    expect(document.documentElement.style.getPropertyValue("--primary")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--signal")).toBe("");
   });
 
   it("follows current palette changes while previewing", async () => {
     render(<PalettePreviewToggle />);
-    fireEvent.click(screen.getByRole("button", { name: "Preview palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try as theme" }));
     const updatedRecipe = { ...DEFAULT_PALETTE_RECIPE, colors: ["#101820", "#FEE715", "#DDA0DD", "#00A6A6", "#F5F5F5"] };
 
     writeCurrentPalette(window.localStorage, updatedRecipe);
 
     const expected = createThemePreviewVariables(updatedRecipe);
-    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--primary")).toBe(expected["--primary"]));
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--signal")).toBe(expected["--signal"]));
     expect(screen.getByRole("button").querySelectorAll("i")[0]).toHaveStyle({ background: updatedRecipe.colors[0] });
   });
 
@@ -50,7 +50,7 @@ describe("PalettePreviewToggle", () => {
     writePalettePreviewEnabled(window.localStorage, true);
     render(<PalettePreviewToggle />);
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Palette on" })).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Theme on" })).toHaveAttribute("aria-pressed", "true"));
     expect(document.documentElement.dataset.palettePreview).toBe("enabled");
   });
 });

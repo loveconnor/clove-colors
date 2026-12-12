@@ -4,6 +4,7 @@ import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox"
 import { CheckboxGroup as CheckboxGroupPrimitive } from "@base-ui/react/checkbox-group"
 import { cva, type VariantProps } from "class-variance-authority"
 
+import { Check, Minus } from "honestui/icons"
 import { cn } from "@/lib/utils"
 
 const checkboxVariants = cva(
@@ -39,33 +40,9 @@ function Checkbox({ className, size, ...props }: CheckboxProps) {
         render={(props, state) => (
           <span {...props}>
             {state.indeterminate ? (
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M5.252 12h13.496" />
-              </svg>
+              <Minus aria-hidden="true" strokeWidth={3} />
             ) : (
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M5.252 12.7 10.2 18.63 18.748 5.37" />
-              </svg>
+              <Check aria-hidden="true" strokeWidth={3} />
             )}
           </span>
         )}

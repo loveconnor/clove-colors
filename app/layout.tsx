@@ -1,24 +1,27 @@
 import type { Metadata } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
 import { SiteHeader } from "@/components/site-header";
-import "./globals.css";
-import { Geist } from "next/font/google";
 import { cn } from "@/lib/utils";
+import "./globals.css";
 
-const geist = Geist({subsets:['latin'],variable:'--font-sans'});
+// Named apart from HonestUI's --font-geist-* defaults so its theme fallback
+// (Arial) never wins the cascade over the loaded faces.
+const sans = Geist({ subsets: ["latin"], variable: "--font-clove-sans" });
+const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-clove-mono" });
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
   title: {
-    default: "Clove Colors — Palettes you can actually ship",
+    default: "Clove Colors — Color palette generator",
     template: "%s · Clove Colors",
   },
-  description: "Generate expressive palettes, turn them into accessible color systems, preview them on real interfaces, and export production-ready tokens.",
+  description: "Generate palettes, preview light and dark themes, check contrast and export color tokens for CSS, Tailwind or JSON.",
   applicationName: "Clove Colors",
   category: "Design tools",
   openGraph: {
     type: "website",
     siteName: "Clove Colors",
-    title: "Clove Colors — Palettes you can actually ship",
+    title: "Clove Colors — Color palette generator",
     description: "A color workbench for designers and developers.",
   },
 };
@@ -29,7 +32,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={cn("h-full antialiased", "font-sans", geist.variable)} data-scroll-behavior="smooth">
+    <html
+      lang="en"
+      data-theme="light"
+      className={cn("light h-full antialiased", sans.variable, mono.variable)}
+      data-scroll-behavior="smooth"
+    >
       <body className="min-h-full">
         <a className="skip-link" href="#main-content">Skip to main content</a>
         <SiteHeader />

@@ -1,4 +1,4 @@
-import { parseColor } from "./engine";
+import { bestTextColor, parseColor } from "./engine";
 import { RAMP_STEPS, type ExportFormat, type Theme } from "./types";
 
 function oklchValue(hex: string) {
@@ -88,9 +88,11 @@ export function exportSvg(
   const footerHeight = includeBranding ? 45 * scale : 0;
   const paletteHeight = height - footerHeight;
   const band = width / normalized.length;
+  const inset = Math.min(24 * scale, band * 0.1);
+  const labelSize = Math.min(22 * scale, (band - inset * 2) / 4.5);
   const swatches = normalized.map((color, index) => {
-    const text = parseColor(color).luminance > 0.42 ? "#111111" : "#FFFFFF";
-    return `<g><rect x="${index * band}" width="${band + 1}" height="${paletteHeight}" fill="${color}"/><text x="${index * band + 24 * scale}" y="${paletteHeight - 45 * scale}" fill="${text}" font-family="ui-monospace, monospace" font-size="${22 * scale}">${color}</text></g>`;
+    const text = bestTextColor(color);
+    return `<g><rect x="${index * band}" width="${band + 1}" height="${paletteHeight}" fill="${color}"/><text x="${index * band + inset}" y="${paletteHeight - 45 * scale}" fill="${text}" font-family="ui-monospace, monospace" font-size="${labelSize}">${color}</text></g>`;
   });
   const branding = includeBranding
     ? `<text x="${24 * scale}" y="${height - 20 * scale}" fill="#111" font-family="ui-sans-serif, sans-serif" font-size="${18 * scale}">Made with Clove Colors</text>`

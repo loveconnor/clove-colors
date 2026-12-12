@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzePaletteQuality, buildTheme, checkContrast, createPaletteRecipe, parseColor, regeneratePalette, repairThemeContrast } from "./engine";
+import { analyzePaletteQuality, bestTextColor, buildTheme, checkContrast, createPaletteRecipe, parseColor, regeneratePalette, repairThemeContrast } from "./engine";
 import { decodeRecipe, encodeRecipe } from "./share";
 import { exportDtcg, exportSvg } from "./exports";
 
@@ -35,6 +35,20 @@ describe("color engine", () => {
 
   it("reports known black and white contrast", () => {
     expect(checkContrast("#000", "#fff").ratio).toBe(21);
+  });
+
+  it.each([
+    ["#7692e4", 3], ["#7670aa", 4.5], ["#7709e9", 7],
+  ] as const)("keeps %s on white below the %s cutoff before and after formatting", (color, threshold) => {
+    const result = checkContrast(color, "#fff", threshold);
+    expect(result.passes).toBe(false);
+    expect(result.ratio).toBeLessThan(threshold);
+  });
+
+  it("keeps swatch labels legible in the generator and image exports", () => {
+    const foreground = bestTextColor("#777");
+    expect(checkContrast(foreground, "#777").passes).toBe(true);
+    expect(exportSvg(["#777"])).toContain(`fill="${foreground}" font-family`);
   });
 
   it("creates ordered ramps and semantic modes", () => {

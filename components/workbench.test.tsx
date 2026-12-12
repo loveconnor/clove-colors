@@ -27,9 +27,34 @@ describe("Workbench", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /lock #[0-9a-f]{6}/i })[0]);
     fireEvent.click(screen.getByRole("button", { name: /generate/i }));
     expect((screen.getByLabelText("Color 1") as HTMLInputElement).value).toBe(original);
-    fireEvent.click(screen.getByRole("button", { name: /make it usable/i }));
-    expect(screen.getByRole("heading", { name: /eight coordinated ramps/i })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /contrast is checked in context/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /view color system/i }));
+    expect(screen.getByRole("heading", { name: /color ramps/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /contrast/i }));
+    expect(screen.getByRole("heading", { name: /contrast checks/i })).toBeInTheDocument();
+  });
+
+  it("explains why a locked palette cannot be regenerated until a color is unlocked", () => {
+    render(<Workbench initialRecipe={{ ...DEFAULT_PALETTE_RECIPE, locked: DEFAULT_PALETTE_RECIPE.colors.map(() => true) }} />);
+    const generate = screen.getByRole("button", { name: /generate/i });
+    expect(generate).toBeDisabled();
+    expect(screen.getByText(/all colors are locked/i)).toBeVisible();
+    fireEvent.click(screen.getAllByRole("button", { name: /^unlock /i })[0]);
+    expect(generate).toBeEnabled();
+  });
+
+  it("keeps the working palette when dismissing an invalid color", () => {
+    render(<Workbench />);
+    const first = screen.getByLabelText("Color 1");
+    fireEvent.change(first, { target: { value: "#123456" } });
+    fireEvent.blur(first);
+    const second = screen.getByLabelText("Color 2");
+    fireEvent.change(second, { target: { value: "bad-value" } });
+    fireEvent.blur(second);
+    expect(screen.getByRole("alert")).toHaveTextContent("not a supported color");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Color 1")).toHaveValue("#123456");
+    expect(second).toHaveValue(DEFAULT_PALETTE_RECIPE.colors[1]);
   });
 
   it("keeps role assignments inside the palette when colors are removed", () => {
@@ -38,7 +63,7 @@ describe("Workbench", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove last color" }));
 
     expect(screen.getByText("4 colors")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "2. System" }));
+    fireEvent.click(screen.getByRole("button", { name: "View color system" }));
     for (const role of Object.keys(suggestRoleAssignments(DEFAULT_PALETTE_RECIPE.colors))) {
       expect(screen.getByLabelText(role)).toHaveTextContent(/^#[0-9A-F]{6}$/);
     }
@@ -58,28 +83,29 @@ describe("Workbench", () => {
     expect(removedIndex).toBeGreaterThanOrEqual(0);
     render(<Workbench />);
     fireEvent.click(screen.getByRole("button", { name: `Remove ${removedColor}` }));
-    fireEvent.click(screen.getByRole("button", { name: "2. System" }));
+    fireEvent.click(screen.getByRole("button", { name: "View color system" }));
     expectOriginalRoleColors();
 
-    fireEvent.click(screen.getByRole("button", { name: "1. Palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to palette" }));
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    fireEvent.click(screen.getByRole("button", { name: "2. System" }));
+    fireEvent.click(screen.getByRole("button", { name: "View color system" }));
     expectOriginalRoleColors();
 
-    fireEvent.click(screen.getByRole("button", { name: "1. Palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to palette" }));
     fireEvent.click(screen.getByRole("button", { name: "Redo" }));
-    fireEvent.click(screen.getByRole("button", { name: "2. System" }));
+    fireEvent.click(screen.getByRole("button", { name: "View color system" }));
     expectOriginalRoleColors();
   });
 
   it("fixes role pairs that need attention", () => {
     render(<Workbench />);
-    fireEvent.click(screen.getByRole("button", { name: /make it usable/i }));
+    fireEvent.click(screen.getByRole("button", { name: /view color system/i }));
 
+    fireEvent.click(screen.getByRole("tab", { name: /contrast/i }));
     const fixButton = screen.getByRole("button", { name: /fix \d+ pairs/i });
     fireEvent.click(fixButton);
 
-    expect(screen.getByText("All tested role pairs meet their stated threshold. Handoff values updated.")).toBeInTheDocument();
+    expect(screen.getByText("All tested pairs pass. Export values updated.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /fix \d+ pairs/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Undo fixes" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(/role pairs fixed\. handoff values updated\. all tested pairs now meet their thresholds/i)).toBeInTheDocument();
@@ -91,8 +117,9 @@ describe("Workbench", () => {
 
   it("shows the complete CSS export preview", () => {
     render(<Workbench />);
-    fireEvent.click(screen.getByRole("button", { name: /make it usable/i }));
+    fireEvent.click(screen.getByRole("button", { name: /view color system/i }));
 
+    fireEvent.click(screen.getByRole("tab", { name: /export/i }));
     const preview = screen.getByLabelText("Export preview");
     expect(preview.textContent).toBe(exportTheme(buildTheme(DEFAULT_PALETTE_RECIPE.colors), "css"));
     expect(preview.textContent).toContain('[data-theme="dark"]');
@@ -102,11 +129,14 @@ describe("Workbench", () => {
 
   it("updates the handoff preview and copied CSS after fixing role pairs", async () => {
     render(<Workbench />);
-    fireEvent.click(screen.getByRole("button", { name: /make it usable/i }));
+    fireEvent.click(screen.getByRole("button", { name: /view color system/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /export/i }));
     const originalHandoff = screen.getByLabelText("Export preview").textContent;
 
+    fireEvent.click(screen.getByRole("tab", { name: /contrast/i }));
     fireEvent.click(screen.getByRole("button", { name: /fix \d+ pairs/i }));
 
+    fireEvent.click(screen.getByRole("tab", { name: /export/i }));
     const updatedHandoff = screen.getByLabelText("Export preview").textContent;
     const baseTheme = buildTheme(DEFAULT_PALETTE_RECIPE.colors);
     const repairedTheme = repairThemeContrast(baseTheme);
@@ -123,7 +153,7 @@ describe("Workbench", () => {
   it("offers a safe reset for a bad share state", () => {
     render(<Workbench initialError="This share link is incomplete or invalid." />);
     expect(screen.getByRole("alert")).toHaveTextContent("invalid");
-    fireEvent.click(screen.getByRole("button", { name: /reset palette/i }));
+    fireEvent.click(screen.getByRole("button", { name: /clear link/i }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 

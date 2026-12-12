@@ -1,22 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeftIcon as UndoArrowIcon, ArrowRightIcon as RedoArrowIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { DEFAULT_PALETTE_RECIPE } from "@/lib/color/defaults";
-import { bestTextColor, buildTheme, createPaletteRecipe, parseColor, regeneratePalette, repairThemeContrast, suggestRoleAssignments } from "@/lib/color/engine";
+import { swatchLabelColor } from "@/lib/color/theme-preview";
+import { buildTheme, createPaletteRecipe, parseColor, regeneratePalette, repairThemeContrast, suggestRoleAssignments } from "@/lib/color/engine";
 import { exportSvg, exportTheme } from "@/lib/color/exports";
 import { encodeRecipe } from "@/lib/color/share";
 import { CURRENT_PALETTE_STORAGE_KEY, readCurrentPalette, writeCurrentPalette } from "@/lib/color/storage";
 import { HARMONIES, RAMP_STEPS, type ExportFormat, type PaletteRecipeV1, type RoleAssignments, type SavedPaletteV1 } from "@/lib/color/types";
-import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, CheckIcon, CopyIcon, DownloadIcon, LockIcon, MinusIcon, PlusIcon, SparkIcon, UnlockIcon } from "./icons";
+import { AlertIcon, ArrowLeftIcon, ArrowRightIcon, CheckIcon, ChevronDownIcon, CopyIcon, DownloadIcon, FileCodeIcon, FileImageIcon, ForwardIcon, KeyboardIcon, LockIcon, MinusIcon, MoreIcon, PlusIcon, RedoIcon, RemoveIcon, ShuffleIcon, SparkIcon, UndoIcon, UnlockIcon } from "./icons";
 import { SavedPalettes } from "./saved-palettes";
-import { Badge } from "./ui/badge";
+import { ContrastPanel } from "./contrast-panel";
+import { Pager, usePagination, useViewport } from "./pagination";
+import { PagedSnippet } from "./snippet";
+import { PaletteStrip } from "./palette-strip";
 import { Button } from "./ui/button";
-import { ButtonGroup, ButtonGroupText } from "./ui/button-group";
 import { Field, FieldLabel } from "./ui/field";
+import { Group, GroupItem, GroupSeparator } from "./ui/group";
 import { Input } from "./ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { Kbd } from "./ui/kbd";
+import { Menu, MenuTrigger, MenuPopup, MenuItem } from "./ui/menu";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
 type View = "palette" | "system";
@@ -135,6 +141,19 @@ function exportFileExtension(format: ExportFormat) {
   return "css";
 }
 
+const harmonyItems = Object.fromEntries(
+  HARMONIES.map((harmony) => [harmony, harmony.replace("-", " ").replace(/^./, (letter) => letter.toUpperCase())]),
+) as Record<PaletteRecipeV1["harmony"], string>;
+
+const exportFormatItems: Record<ExportFormat, string> = {
+  css: "CSS variables (OKLCH)",
+  "css-hex": "CSS variables (Hex)",
+  tailwind: "Tailwind v4",
+  dtcg: "DTCG JSON",
+  json: "Plain JSON",
+  svg: "SVG primary ramp",
+};
+
 function exportFormatLabel(format: ExportFormat) {
   switch (format) {
     case "css": return "OKLCH CSS";
@@ -179,20 +198,44 @@ async function downloadPng(colors: string[]) {
 }
 
 export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError, preferInitialRecipe = false }: { initialRecipe?: PaletteRecipeV1; initialError?: string; preferInitialRecipe?: boolean }) {
+  const { width, height } = useViewport();
+  const mobile = width <= 740;
+
+  const [darkPairs, setDarkPairs] = useState(false);
   const shouldPreferInitialRecipe = preferInitialRecipe || Boolean(initialError);
   const [state, dispatch] = useReducer(reducer, { recipe: initialRecipe, assignments: suggestRoleAssignments(initialRecipe.colors), past: [], future: [], view: "palette", announcement: shouldPreferInitialRecipe && !initialError ? "Shared palette loaded." : "", error: initialError });
   const [isContrastRepaired, setIsContrastRepaired] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("css");
-  const [showShortcuts, setShowShortcuts] = useState(false);
   const [copyConfirmation, setCopyConfirmation] = useState<string>();
   const copyConfirmationTimer = useRef<number | undefined>(undefined);
   const [storageReady, setStorageReady] = useState(shouldPreferInitialRecipe);
   const baseTheme = useMemo(() => buildTheme(state.recipe.colors, state.assignments), [state.recipe.colors, state.assignments]);
   const theme = useMemo(() => isContrastRepaired ? repairThemeContrast(baseTheme) : baseTheme, [baseTheme, isContrastRepaired]);
   const exportText = useMemo(() => exportTheme(theme, exportFormat), [theme, exportFormat]);
+  const fileName = `clove-colors.${exportFileExtension(exportFormat)}`;
+  // Reserve room for the toolbar, role assignments, section heading and pager.
+  const rampRows = Math.max(2, Math.floor((height - (mobile ? 495 : 390)) / (mobile ? 84 : 59)));
+  const ramps = usePagination(Object.keys(theme.ramps).length, rampRows);
+  const pairRows = Math.max(1, Math.floor((height - (mobile ? 565 : 485)) / (mobile ? 66 : 60)));
+  const pairs = usePagination(theme.contrast.light.length, pairRows);
+  const swatches = usePagination(state.recipe.colors.length, mobile ? Math.max(3, Math.floor((height - 356) / 52)) : 10);
+  const contrastResults = [...theme.contrast.light, ...theme.contrast.dark];
+  const contrastPassCount = contrastResults.filter((result) => result.passes).length;
+  const contrastTotal = contrastResults.length;
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const { primary, secondary, accent, neutral } = state.assignments;
+  const roleIndexes = [primary, secondary, accent, neutral].join("");
+  const allLocked = state.recipe.locked.every(Boolean);
+  const changeView = (view: View) => {
+    dispatch({ type: "view", view });
+    titleRef.current?.focus();
+  };
+  const colorItems = useMemo(() => state.recipe.colors.map((color, index) => ({ value: String(index), label: color, leadingIcon: <span className="color-chip" style={{ background: color }} /> })), [state.recipe.colors]);
 
   const randomize = useCallback(() => {
-    dispatch({ type: "commit", recipe: regeneratePalette(state.recipe, freshRecipeSeed()), announcement: "Unlocked colors regenerated." });
+    if (state.recipe.locked.every(Boolean)) return;
+    const recipe = regeneratePalette(state.recipe, freshRecipeSeed());
+    dispatch({ type: "commit", recipe, assignments: suggestRoleAssignments(recipe.colors), announcement: "Unlocked colors regenerated." });
   }, [state.recipe]);
 
   useEffect(() => {
@@ -230,8 +273,8 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      if (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName) || target.isContentEditable) return;
-      if (event.code === "Space") {
+      if (target.closest('input, textarea, select, button, [role="menu"], [role="dialog"], [role="listbox"]') || target.isContentEditable) return;
+      if (event.code === "Space" && state.view === "palette" && !event.defaultPrevented) {
         event.preventDefault();
         randomize();
       }
@@ -242,12 +285,13 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [randomize]);
+  }, [randomize, state.view]);
 
   const commit = (recipe: PaletteRecipeV1, message: string, assignments?: RoleAssignments) => dispatch({ type: "commit", recipe, assignments, announcement: message });
   const changeHarmony = (harmony: PaletteRecipeV1["harmony"]) => {
     const lockedColors = state.recipe.colors.flatMap((color, index) => state.recipe.locked[index] ? [{ index, color }] : []);
-    commit(createPaletteRecipe(state.recipe.colors.length, harmony, freshRecipeSeed(), lockedColors), `${harmony} harmony applied.`);
+    const recipe = createPaletteRecipe(state.recipe.colors.length, harmony, freshRecipeSeed(), lockedColors);
+    commit(recipe, `${harmony} harmony applied.`, suggestRoleAssignments(recipe.colors));
   };
   const toggleLock = (index: number) => commit({ ...state.recipe, locked: state.recipe.locked.map((value, item) => item === index ? !value : value) }, state.recipe.locked[index] ? `Color ${index + 1} unlocked.` : `Color ${index + 1} locked.`);
   const move = (index: number, direction: -1 | 1) => {
@@ -255,17 +299,22 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
     if (target < 0 || target >= state.recipe.colors.length) return;
     const colors = [...state.recipe.colors];
     const locked = [...state.recipe.locked];
+    swatches.reveal(target);
     [colors[index], colors[target]] = [colors[target], colors[index]];
     [locked[index], locked[target]] = [locked[target], locked[index]];
     commit(
       { ...state.recipe, colors, locked },
-      `Color ${index + 1} moved ${direction < 0 ? "left" : "right"}.`,
+      `Color ${index + 1} moved to position ${target + 1}.`,
       remapAssignmentsAfterMove(state.assignments, index, target),
     );
   };
   const editColor = (index: number, input: string) => {
     try {
       const color = parseColor(input).hex;
+      if (color === state.recipe.colors[index]) {
+        dispatch({ type: "error", message: undefined });
+        return;
+      }
       commit({ ...state.recipe, colors: state.recipe.colors.map((value, item) => item === index ? color : value) }, `Color ${index + 1} changed to ${color}.`);
     } catch (error) {
       dispatch({ type: "error", message: error instanceof Error ? error.message : "That color is not valid." });
@@ -275,6 +324,7 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
     if (state.recipe.colors.length >= 10) return;
     const existingColors = state.recipe.colors.map((color, index) => ({ index, color }));
     const generated = createPaletteRecipe(state.recipe.colors.length + 1, state.recipe.harmony, freshRecipeSeed(), existingColors);
+    swatches.reveal(state.recipe.colors.length);
     commit({ ...generated, locked: [...state.recipe.locked, false] }, "Color added.");
   };
   const removeColor = () => {
@@ -296,7 +346,7 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
     dispatch({ type: "announce", message });
     copyConfirmationTimer.current = window.setTimeout(() => setCopyConfirmation(undefined), 1600);
   };
-  const copyColor = async (color: string, index: number) => {
+  const copyColor = async (color: string, index: number | string) => {
     try {
       await navigator.clipboard.writeText(color);
       showCopyConfirmation(`color-${index}`, `${color} copied.`);
@@ -331,6 +381,7 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
   };
   const loadSavedPalette = (palette: SavedPaletteV1) => {
     window.history.replaceState({}, "", "/");
+    swatches.reveal(0);
     writeCurrentPalette(window.localStorage, palette.recipe);
     commit(palette.recipe, `${palette.name} loaded.`, suggestRoleAssignments(palette.recipe.colors));
     setIsContrastRepaired(false);
@@ -356,112 +407,258 @@ export function Workbench({ initialRecipe = DEFAULT_PALETTE_RECIPE, initialError
 
   return (
     <section className="workbench" aria-labelledby="workbench-title">
-      <div className="workbench-toolbar">
+      <header className="workbench-toolbar">
         <div className="workbench-heading">
-          <p className="eyebrow">Chromatic workbench</p>
-          <h1 id="workbench-title">Build color that survives the handoff.</h1>
+          <h1 id="workbench-title" ref={titleRef} tabIndex={-1}>
+            {state.view === "palette" ? "Palette generator" : "Color system"}
+          </h1>
+          <p className={allLocked ? "lock-hint" : undefined}>{state.view === "system"
+            ? "Assign colors to roles, check contrast and export your theme."
+            : allLocked
+              ? "All colors are locked. Unlock a color to generate a replacement."
+              : "Lock the colors you like and generate the rest. Select a hex value to edit it."}</p>
         </div>
-        <ButtonGroup className="view-switch" aria-label="Workflow stage">
-          <Button variant="ghost" aria-pressed={state.view === "palette"} className={state.view === "palette" ? "is-active" : ""} onClick={() => dispatch({ type: "view", view: "palette" })}>1. Palette</Button>
-          <Button variant="ghost" aria-pressed={state.view === "system"} className={state.view === "system" ? "is-active" : ""} onClick={() => dispatch({ type: "view", view: "system" })}>2. System</Button>
-        </ButtonGroup>
-      </div>
+        {state.view === "palette" ? (
+          <Button className="generate-button" size="lg" disabled={allLocked} onClick={randomize}>
+            <ShuffleIcon/>Generate <Kbd>Space</Kbd>
+          </Button>
+        ) : (
+          <div className="system-actions">
+            <Button variant="outline" onClick={() => changeView("palette")}><ArrowLeftIcon/>Back to palette</Button>
+            <Button render={<Link href={`/visualize?${encodeRecipe(state.recipe)}&roles=${roleIndexes}&fix=${Number(isContrastRepaired)}`} />}>Open visualizer <ForwardIcon/></Button>
+          </div>
+        )}
+      </header>
 
       {state.error && (
         <div className="notice notice--error" role="alert">
-          <AlertIcon/><span>{state.error}</span><Button variant="link" onClick={reset}>Reset palette</Button>
+          <AlertIcon/><span>{state.error}</span>
+          {state.error === initialError
+            ? <Button variant="outline" size="sm" onClick={reset}>Clear link</Button>
+            : <Button variant="outline" size="sm" onClick={() => dispatch({ type: "error", message: undefined })}>Dismiss</Button>}
         </div>
       )}
 
       {state.view === "palette" ? (
         <div className="palette-workspace">
-          <div className="generator-controls" aria-label="Palette controls">
+          <div className="generator-controls" role="group" aria-label="Palette controls">
             <Field className="harmony-field">
-              <FieldLabel htmlFor="harmony-select">Harmony</FieldLabel>
-              <Select value={state.recipe.harmony} onValueChange={(value) => changeHarmony(value as PaletteRecipeV1["harmony"])}>
-                <SelectTrigger id="harmony-select"><SelectValue /></SelectTrigger>
-                <SelectContent>{HARMONIES.map((harmony) => <SelectItem value={harmony} key={harmony}>{harmony.replace("-", " ").replace(/^./, (letter) => letter.toUpperCase())}</SelectItem>)}</SelectContent>
+              <FieldLabel className="sr-only" htmlFor="harmony-select">Harmony</FieldLabel>
+              <Select items={harmonyItems} value={state.recipe.harmony} onValueChange={(value) => { if (value) changeHarmony(value as PaletteRecipeV1["harmony"]); }}>
+                <SelectTrigger id="harmony-select"><span className="select-prefix" aria-hidden="true">Harmony</span><SelectValue /></SelectTrigger>
+                <SelectContent>{HARMONIES.map((harmony) => <SelectItem value={harmony} key={harmony}>{harmonyItems[harmony]}</SelectItem>)}</SelectContent>
               </Select>
             </Field>
-            <ButtonGroup className="control-cluster" aria-label={`${state.recipe.colors.length} colors`}>
-              <Button variant="ghost" size="icon" onClick={removeColor} disabled={state.recipe.colors.length <= 3} aria-label="Remove last color"><MinusIcon/></Button>
-              <ButtonGroupText asChild><output>{state.recipe.colors.length} colors</output></ButtonGroupText>
-              <Button variant="ghost" size="icon" onClick={addColor} disabled={state.recipe.colors.length >= 10} aria-label="Add color"><PlusIcon/></Button>
-            </ButtonGroup>
-            <ButtonGroup className="control-cluster history-controls" aria-label="Palette history">
-              <Button variant="ghost" size="icon" onClick={() => dispatch({ type: "undo" })} disabled={!state.past.length} aria-label="Undo"><UndoArrowIcon aria-hidden="true" focusable="false"/></Button>
-              <Button variant="ghost" size="icon" onClick={() => dispatch({ type: "redo" })} disabled={!state.future.length} aria-label="Redo"><RedoArrowIcon aria-hidden="true" focusable="false"/></Button>
-            </ButtonGroup>
-            <Button variant="signal" onClick={randomize}><SparkIcon data-icon="inline-start"/>Generate <Kbd>Space</Kbd></Button>
+            <Group className="control-cluster" aria-label={`${state.recipe.colors.length} colors`}>
+              <GroupItem render={<Button variant="ghost" size="icon" onClick={removeColor} disabled={state.recipe.colors.length <= 3} aria-label="Remove last color" />}><MinusIcon/></GroupItem>
+              <GroupSeparator />
+              <GroupItem render={<output className="control-cluster__count" />}>{state.recipe.colors.length} colors</GroupItem>
+              <GroupSeparator />
+              <GroupItem render={<Button variant="ghost" size="icon" onClick={addColor} disabled={state.recipe.colors.length >= 10} aria-label="Add color" />}><PlusIcon/></GroupItem>
+            </Group>
+            <Group className="control-cluster history-controls" aria-label="Palette history">
+              <GroupItem render={<Button variant="ghost" size="icon" onClick={() => dispatch({ type: "undo" })} disabled={!state.past.length} aria-label="Undo" />}><UndoIcon/></GroupItem>
+              <GroupSeparator />
+              <GroupItem render={<Button variant="ghost" size="icon" onClick={() => dispatch({ type: "redo" })} disabled={!state.future.length} aria-label="Redo" />}><RedoIcon/></GroupItem>
+            </Group>
             <SavedPalettes
               recipe={state.recipe}
               onLoad={loadSavedPalette}
               onAnnounce={(message) => dispatch({ type: "announce", message })}
-              libraryPrefix={<Button className="shortcut-toggle" variant="link" onClick={() => setShowShortcuts((value) => !value)} aria-expanded={showShortcuts}>Shortcuts</Button>}
+              libraryPrefix={(
+                <Popover>
+                  <PopoverTrigger render={<Button className="shortcut-toggle" variant="ghost" aria-label="Shortcuts" />}><KeyboardIcon/><span>Shortcuts</span></PopoverTrigger>
+                  <PopoverContent className="shortcut-popover" align="start">
+                    <PopoverTitle>Keyboard shortcuts</PopoverTitle>
+                    <dl className="shortcut-list">
+                      <div><dt>Regenerate unlocked colors</dt><dd><Kbd>Space</Kbd></dd></div>
+                      <div><dt>Undo</dt><dd><Kbd>⌘</Kbd><Kbd>Z</Kbd></dd></div>
+                      <div><dt>Redo</dt><dd><Kbd>⇧</Kbd><Kbd>⌘</Kbd><Kbd>Z</Kbd></dd></div>
+                    </dl>
+                    <p className="shortcut-hint">On Windows and Linux, use Ctrl in place of ⌘.</p>
+                  </PopoverContent>
+                </Popover>
+              )}
             />
           </div>
-          {showShortcuts && <p className="shortcut-note"><Kbd>Space</Kbd> regenerate unlocked colors · <Kbd>⌘ Z</Kbd> undo · <Kbd>⇧ ⌘ Z</Kbd> redo</p>}
-          <div className="swatch-workspace">
+          <div className="swatch-workspace" data-count={state.recipe.colors.length}>
             {state.recipe.colors.map((color, index) => {
-              const textColor = bestTextColor(color);
+              const textColor = swatchLabelColor(color);
+              const { r, g, b } = parseColor(color).rgb;
               return (
-                <article className="workbench-swatch" style={{ background: color, color: textColor }} key={`${index}-${color}`}>
-                  <ButtonGroup className="swatch-actions" aria-label={`Actions for ${color}`}>
-                    <Button variant="ghost" size="icon" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Move ${color} left`}><ArrowLeftIcon/></Button>
-                    <Button variant="ghost" size="icon" onClick={() => move(index, 1)} disabled={index === state.recipe.colors.length - 1} aria-label={`Move ${color} right`}><ArrowRightIcon/></Button>
-                    <Button variant="ghost" size="icon" onClick={() => toggleLock(index)} aria-label={`${state.recipe.locked[index] ? "Unlock" : "Lock"} ${color}`}>{state.recipe.locked[index] ? <LockIcon/> : <UnlockIcon/>}</Button>
-                    <Button variant="ghost" size="icon" onClick={() => removeColorAt(index)} disabled={state.recipe.colors.length <= 3} aria-label={`Remove ${color}`}><MinusIcon/></Button>
-                  </ButtonGroup>
+                <article hidden={index < swatches.start || index >= swatches.end} className="workbench-swatch" data-locked={state.recipe.locked[index] ? "" : undefined} style={{ background: color, color: textColor }} key={index}>
+                  <div className="swatch-top">
+                    <Button title={state.recipe.locked[index] ? "Unlock color" : "Lock color"} className="swatch-lock" variant="ghost" size="icon" onClick={() => toggleLock(index)} aria-label={`${state.recipe.locked[index] ? "Unlock" : "Lock"} ${color}`}>{state.recipe.locked[index] ? <LockIcon/> : <UnlockIcon/>}</Button>
+                    <div className="swatch-actions" role="group" aria-label={`Actions for ${color}`}>
+                      <Button variant="ghost" size="icon" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Move ${color} left`}><ArrowLeftIcon/></Button>
+                      <Button variant="ghost" size="icon" onClick={() => move(index, 1)} disabled={index === state.recipe.colors.length - 1} aria-label={`Move ${color} right`}><ArrowRightIcon/></Button>
+                      <Button variant="ghost" size="icon" onClick={() => removeColorAt(index)} disabled={state.recipe.colors.length <= 3} aria-label={`Remove ${color}`}><RemoveIcon/></Button>
+                    </div>
+                    <Menu>
+                      <MenuTrigger render={<Button className="swatch-more" variant="ghost" size="icon" aria-label={`More options for ${color}`} />}>
+                        <MoreIcon/>
+                      </MenuTrigger>
+                      <MenuPopup align="end" className="swatch-menu">
+                        <MenuItem onClick={() => move(index, -1)} disabled={index === 0}>Move earlier</MenuItem>
+                        <MenuItem onClick={() => move(index, 1)} disabled={index === state.recipe.colors.length - 1}>Move later</MenuItem>
+                        <MenuItem variant="destructive" onClick={() => removeColorAt(index)} disabled={state.recipe.colors.length <= 3}>Remove color</MenuItem>
+                      </MenuPopup>
+                    </Menu>
+                  </div>
                   <div className="swatch-value">
-                    <label htmlFor={`color-${index}`}>Color {index + 1}</label>
-                    <Input id={`color-${index}`} defaultValue={color} key={color} onBlur={(event) => editColor(index, event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
-                    <Button className="copy-control" variant="ghost" size="icon" aria-label={`Copy ${color}`} data-copy-state={copyConfirmation === `color-${index}` ? "copied" : "idle"} onClick={() => copyColor(color, index)}>{copyConfirmation === `color-${index}` ? <CheckIcon/> : <CopyIcon/>}</Button>
+                    <label className="sr-only" htmlFor={`color-${index}`}>Color {index + 1}</label>
+                    <Input
+                      id={`color-${index}`}
+                      defaultValue={color}
+                      key={color}
+                      spellCheck={false}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onBlur={(event) => {
+                        editColor(index, event.currentTarget.value);
+                        event.currentTarget.value = color;
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") event.currentTarget.value = color;
+                        if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
+                      }}
+                    />
+                    <span className="swatch-rgb">RGB {r} {g} {b}</span>
+                    <Button title="Copy hex" className="copy-control" variant="ghost" size="icon" aria-label={`Copy ${color}`} data-copy-state={copyConfirmation === `color-${index}` ? "copied" : "idle"} onClick={() => copyColor(color, index)}>{copyConfirmation === `color-${index}` ? <CheckIcon/> : <CopyIcon/>}</Button>
                   </div>
                 </article>
               );
             })}
           </div>
+          <Pager label="colors" {...swatches}/>
           <div className="next-step-bar">
-            <div><span>Palette feels right?</span><p>Map it to roles, ramps, modes, and contrast pairs.</p></div>
-            <Button onClick={() => { dispatch({ type: "assignments", assignments: suggestRoleAssignments(state.recipe.colors) }); setIsContrastRepaired(false); dispatch({ type: "view", view: "system" }); }}>Make it usable <ArrowRightIcon data-icon="inline-end"/></Button>
+            <div className="ramp-thumbnail" aria-hidden="true">
+              {[theme.ramps.primary, theme.ramps.secondary, theme.ramps.accent, theme.ramps.neutral].map((ramp, row) => (
+                <div key={row}>{RAMP_STEPS.slice(1, -1).map(step => <i key={step} style={{ background: ramp[step] }} />)}</div>
+              ))}
+            </div>
+            <div>
+              <h2>Color system</h2>
+              <p>Review shades, check contrast and export light and dark themes.</p>
+            </div>
+            <Button variant="outline" onClick={() => changeView("system")}>View color system <ForwardIcon/></Button>
           </div>
         </div>
       ) : (
-        <div className="system-workspace">
-          <aside className="system-inspector" aria-label="Role assignments">
-            <div><p className="eyebrow">Automatic mapping</p><h2>Give every color a job.</h2><p>Suggestions are based on chroma and distance. You remain in control.</p></div>
+        <Tabs className="system-workspace" defaultValue="ramps">
+          <section className="system-inspector" aria-label="Role assignments">
+
             {(Object.keys(state.assignments) as Array<keyof RoleAssignments>).map((role) => (
               <Field key={role}>
                 <FieldLabel htmlFor={`role-${role}`}>{role}</FieldLabel>
-                <Select value={String(state.assignments[role])} onValueChange={(selected) => { dispatch({ type: "assignments", assignments: { ...state.assignments, [role]: Number(selected) } }); setIsContrastRepaired(false); }}>
+                <Select items={colorItems} value={String(state.assignments[role])} onValueChange={(selected) => { if (selected === null) return; dispatch({ type: "assignments", assignments: { ...state.assignments, [role]: Number(selected) } }); setIsContrastRepaired(false); }}>
                   <SelectTrigger id={`role-${role}`}><SelectValue /></SelectTrigger>
-                  <SelectContent>{state.recipe.colors.map((color, index) => <SelectItem value={String(index)} key={`${role}-${color}`}>{color}</SelectItem>)}</SelectContent>
+                  <SelectContent>{state.recipe.colors.map((color, index) => <SelectItem value={String(index)} key={`${role}-${index}`} leadingIcon={<span className="color-chip" style={{ background: color }} />}>{color}</SelectItem>)}</SelectContent>
                 </Select>
               </Field>
             ))}
-            <Button variant="outline" onClick={() => dispatch({ type: "view", view: "palette" })}><ArrowLeftIcon data-icon="inline-start"/>Back to palette</Button>
-            <Button asChild><Link href={`/visualize?${encodeRecipe(state.recipe)}`}>Open visualizer <ArrowRightIcon data-icon="inline-end"/></Link></Button>
-          </aside>
-          <div className="system-output">
-            <section className="system-section" aria-labelledby="ramps-title">
-              <div className="section-heading"><div><p className="eyebrow">Primitives</p><h2 id="ramps-title">Eight coordinated ramps</h2></div><p>Each row runs from 50 to 950 in perceptual lightness order.</p></div>
-              <div className="ramp-table" role="region" aria-label="Primitive color ramps" tabIndex={0}>
-                {Object.entries(theme.ramps).map(([name, ramp]) => <div className="ramp-row" key={name}><strong>{name}</strong><div>{RAMP_STEPS.map((step) => <span className="ramp-cell" key={step} title={`${name} ${step}: ${ramp[step]}`}><span className="ramp-swatch" style={{ background: ramp[step] }} /><span className="ramp-step">{step}</span></span>)}</div></div>)}
+          </section>
+          <TabsList variant="underline" className="system-tabs" aria-label="System sections">
+            <TabsTrigger value="ramps">Ramps</TabsTrigger>
+            <TabsTrigger value="contrast">Contrast <span>{contrastPassCount}/{contrastTotal}</span></TabsTrigger>
+            <TabsTrigger value="export">Export</TabsTrigger>
+          </TabsList>
+          <TabsContent className="system-section" value="ramps">
+            <div className="section-heading">
+              <h2>Color ramps</h2>
+              <p>Select a shade to copy its hex value.</p>
+            </div>
+            <div className="ramp-table">
+              {Object.entries(theme.ramps).slice(ramps.start, ramps.end).map(([name, ramp]) => (
+                <div className="ramp-row" key={name}>
+                  <strong>{name}</strong>
+                  <div>
+                    {RAMP_STEPS.map(step => (
+                      <button
+                        type="button"
+                        className="ramp-cell"
+                        key={step}
+                        aria-label={`Copy ${name} ${step}, ${ramp[step]}`}
+                        onClick={() => copyColor(ramp[step], `${name}-${step}`)}
+                      >
+                        <span className="ramp-swatch" style={{ background: ramp[step], color: swatchLabelColor(ramp[step]) }}>
+                          {copyConfirmation === `color-${name}-${step}` && <CheckIcon/>}
+                          <span aria-hidden="true" className="shade-label">{ramp[step]}</span>
+                        </span>
+                        <span className="ramp-step">{step}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <Pager label="ramps" {...ramps}/>
+          </TabsContent>
+          <TabsContent className="system-section" value="contrast">
+            <div className="section-heading">
+              <h2>Contrast checks</h2>
+              {width < 850 && <Button variant="outline" size="sm" onClick={() => setDarkPairs(!darkPairs)}>
+                {darkPairs ? "Show light" : "Show dark"}
+              </Button>}
+              <div className="pair-audit-summary">
+                <p>{theme.unresolvedViolations.length
+                  ? `${theme.unresolvedViolations.length} role pairs need attention.`
+                  : isContrastRepaired ? "All tested pairs pass. Export values updated." : "All tested pairs pass."}</p>
+                {baseTheme.unresolvedViolations.length > 0 && (
+                  <Button variant="outline" aria-pressed={isContrastRepaired} onClick={isContrastRepaired ? undoContrastRepair : repairContrast}>
+                    {isContrastRepaired ? <UndoIcon/> : <SparkIcon/>}
+                    {isContrastRepaired ? "Undo fixes" : `Fix ${theme.unresolvedViolations.length} pair${theme.unresolvedViolations.length === 1 ? "" : "s"}`}
+                  </Button>
+                )}
               </div>
-            </section>
-            <section className="system-section" aria-labelledby="contrast-title">
-              <div className="section-heading"><div><p className="eyebrow">Pair audit</p><h2 id="contrast-title">Contrast is checked in context.</h2></div><div className="pair-audit-summary"><p>{theme.unresolvedViolations.length ? `${theme.unresolvedViolations.length} role pairs need attention.` : isContrastRepaired ? "All tested role pairs meet their stated threshold. Handoff values updated." : "All tested role pairs meet their stated threshold."}</p>{baseTheme.unresolvedViolations.length > 0 && <Button variant="outline" aria-pressed={isContrastRepaired} onClick={isContrastRepaired ? undoContrastRepair : repairContrast}>{isContrastRepaired ? <UndoArrowIcon data-icon="inline-start" aria-hidden="true"/> : <SparkIcon data-icon="inline-start"/>}{isContrastRepaired ? "Undo fixes" : `Fix ${theme.unresolvedViolations.length} pair${theme.unresolvedViolations.length === 1 ? "" : "s"}`}</Button>}</div></div>
-              <div className="contrast-grid">
-                {(["light", "dark"] as const).map((mode) => <div className="contrast-panel" key={mode}><h3>{mode} mode</h3>{theme.contrast[mode].map((result) => <div className="contrast-row" key={result.id}><span className="contrast-sample" style={{ color: result.foreground, background: result.background }}>Aa</span><span><strong>{result.foregroundRole}</strong><small>on {result.backgroundRole}</small></span><Badge variant={result.passes ? "success" : "destructive"}>{result.passes ? <CheckIcon/> : <AlertIcon/>}{result.ratio}:1</Badge></div>)}</div>)}
+            </div>
+            <div className="contrast-grid">
+              {(["light", "dark"] as const).filter(mode => width >= 850 || mode === (darkPairs ? "dark" : "light")).map(mode => (
+                <ContrastPanel start={pairs.start} end={pairs.end} key={mode} mode={mode} results={theme.contrast[mode]} />
+              ))}
+            </div>
+            <Pager label="contrast checks" {...pairs}/>
+          </TabsContent>
+          <TabsContent className="system-section export-section" value="export">
+            <div className="export-toolbar">
+              <h2>Export theme</h2>
+              <Field>
+                <FieldLabel htmlFor="export-format">Format</FieldLabel>
+                <Select items={exportFormatItems} value={exportFormat} onValueChange={value => { if (value) { setExportFormat(value as ExportFormat); setCopyConfirmation(undefined); } }}>
+                  <SelectTrigger id="export-format"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(exportFormatItems) as ExportFormat[]).map(format => (
+                      <SelectItem value={format} key={format}>{exportFormatItems[format]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <div className="export-actions">
+                <Button variant="outline" onClick={copyExport}>
+                  {copyConfirmation === "export" ? <CheckIcon/> : <CopyIcon/>}
+                  {copyConfirmation === "export" ? "Copied" : "Copy"}
+                </Button>
+                <Button onClick={() => download(fileName, exportText, exportFormat === "svg" ? "image/svg+xml" : "text/plain")}>
+                  <DownloadIcon/>Download
+                </Button>
               </div>
-            </section>
-            <section className="system-section export-section" aria-labelledby="export-title">
-              <div className="section-heading"><div><p className="eyebrow">Handoff</p><h2 id="export-title">Export without translation work.</h2></div></div>
-              <div className="export-toolbar"><Field><FieldLabel htmlFor="export-format">Format</FieldLabel><Select value={exportFormat} onValueChange={(value) => setExportFormat(value as ExportFormat)}><SelectTrigger id="export-format"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="css">CSS variables (OKLCH)</SelectItem><SelectItem value="css-hex">CSS variables (Hex)</SelectItem><SelectItem value="tailwind">Tailwind v4</SelectItem><SelectItem value="dtcg">DTCG JSON</SelectItem><SelectItem value="json">Plain JSON</SelectItem><SelectItem value="svg">SVG palette</SelectItem></SelectContent></Select></Field><Button variant="outline" data-copy-state={copyConfirmation === "export" ? "copied" : "idle"} onClick={copyExport}>{copyConfirmation === "export" ? <CheckIcon data-icon="inline-start"/> : <CopyIcon data-icon="inline-start"/>}{copyConfirmation === "export" ? "Copied" : "Copy"}</Button><Button onClick={() => download(`clove-colors.${exportFileExtension(exportFormat)}`, exportText, exportFormat === "svg" ? "image/svg+xml" : "text/plain")}><DownloadIcon data-icon="inline-start"/>Download</Button><Button variant="outline" onClick={downloadPalettePng}><DownloadIcon data-icon="inline-start"/>PNG</Button></div>
-              <pre className="code-preview" aria-label="Export preview" tabIndex={0}><code>{exportText}</code></pre>
-            </section>
-          </div>
-        </div>
+              <div className="export-image">
+                <PaletteStrip colors={state.recipe.colors}/>
+                <div>Palette image<small>3840 × 2160 px</small></div>
+                <Button variant="outline" onClick={downloadPalettePng}><DownloadIcon/>PNG</Button>
+              </div>
+            </div>
+            <div className="export-preview code-example">
+              <details>
+                <summary>
+                  <span>{exportFormat === "svg" ? <FileImageIcon/> : <FileCodeIcon/>}{fileName}</span>
+                  <span><span className="expand-label">Full preview</span><span className="collapse-label">Collapse</span><ChevronDownIcon/></span>
+                </summary>
+                <PagedSnippet key={exportFormat} code={exportText} />
+              </details>
+              <PagedSnippet code={exportText.slice(0, 640)} excerpt/>
+            </div>
+          </TabsContent>
+        </Tabs>
       )}
       <p className="sr-only" aria-live="polite">{state.announcement}</p>
     </section>

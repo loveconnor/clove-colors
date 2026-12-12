@@ -1,7 +1,6 @@
 "use client";
 
-import { LibraryIcon, SaveIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PaletteRecipeV1, SavedPaletteV1 } from "@/lib/color/types";
 import {
   createSavedPalette,
@@ -11,10 +10,10 @@ import {
   SAVED_PALETTES_STORAGE_KEY,
   writeSavedPalettes,
 } from "@/lib/color/storage";
+import { LibraryIcon, SaveIcon, TrashIcon } from "./icons";
 import {
   AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
+  AlertDialogClose,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -22,9 +21,13 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "./ui/alert-dialog";
+import { Pager, usePagination, useViewport } from "./pagination";
+import { PaletteStrip } from "./palette-strip";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "./ui/sheet";
+
+const savedDateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 interface SavedPalettesProps {
   recipe: PaletteRecipeV1;
@@ -35,7 +38,11 @@ interface SavedPalettesProps {
 
 export function SavedPalettes({ recipe, onLoad, onAnnounce, libraryPrefix }: SavedPalettesProps) {
   const [palettes, setPalettes] = useState<SavedPaletteV1[]>([]);
+  const { height } = useViewport();
+  const pagination = usePagination(palettes.length, Math.max(1, Math.floor((height - 190) / 225)));
   const [isOpen, setIsOpen] = useState(false);
+  const [error, setError] = useState("");
+  const titleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,9 +61,11 @@ export function SavedPalettes({ recipe, onLoad, onAnnounce, libraryPrefix }: Sav
 
   const persist = (nextPalettes: SavedPaletteV1[], message: string) => {
     if (!writeSavedPalettes(window.localStorage, nextPalettes)) {
-      onAnnounce("This browser could not save the palette. Check its storage settings and try again.");
+      setError("Couldn’t save changes. Check your browser’s storage settings and try again.");
+      setIsOpen(true);
       return false;
     }
+    setError("");
     setPalettes(nextPalettes);
     onAnnounce(message);
     return true;
@@ -76,10 +85,10 @@ export function SavedPalettes({ recipe, onLoad, onAnnounce, libraryPrefix }: Sav
     const renamed = renameSavedPalette(palette, input.value, new Date().toISOString());
     if (!renamed) {
       input.value = palette.name;
-      onAnnounce("Palette names must contain 1 to 60 characters.");
+      setError("Enter a name between 1 and 60 characters.");
       return;
     }
-    if (renamed.name === palette.name) return;
+    if (renamed.name === palette.name) { setError(""); return; }
     const nextPalettes = palettes.map((item) => item.id === palette.id ? renamed : item);
     if (!persist(nextPalettes, `${palette.name} renamed to ${renamed.name}.`)) input.value = palette.name;
   };
@@ -91,29 +100,38 @@ export function SavedPalettes({ recipe, onLoad, onAnnounce, libraryPrefix }: Sav
   return (
     <Sheet open={isOpen} onOpenChange={setIsOpen}>
       <div className="saved-palette-buttons">
-        <Button className="save-palette-button" variant="outline" onClick={savePalette} disabled={palettes.length >= MAX_SAVED_PALETTES}>
-          <SaveIcon data-icon="inline-start" />Save
-        </Button>
         {libraryPrefix}
-        <SheetTrigger asChild>
-          <Button className="saved-palettes-trigger" variant="outline" aria-label={`Open ${palettes.length} saved palettes`}>
-            <LibraryIcon data-icon="inline-start" />Saved {palettes.length}
-          </Button>
+        <SheetTrigger render={<Button className="saved-palettes-trigger" variant="ghost" aria-label={`Open ${palettes.length} saved palette${palettes.length === 1 ? "" : "s"}`} />}>
+          <LibraryIcon />Saved <span className="saved-count">{palettes.length}</span>
         </SheetTrigger>
+        <Button className="save-palette-button" variant="outline" onClick={savePalette} disabled={palettes.length >= MAX_SAVED_PALETTES}>
+          <SaveIcon />Save
+        </Button>
       </div>
-      <SheetContent className="saved-palettes-sheet">
+      <SheetContent className="saved-palettes-sheet" initialFocus={titleRef}>
         <SheetHeader>
-          <SheetTitle>Saved palettes</SheetTitle>
-          <SheetDescription>Stored only in this browser. Load one, rename it, or remove it.</SheetDescription>
+          <SheetTitle ref={titleRef} tabIndex={-1}>Saved palettes</SheetTitle>
+          <SheetDescription>Palettes are saved in this browser.</SheetDescription>
         </SheetHeader>
         <div className="saved-palettes-list">
-          {!palettes.length && <div className="saved-palettes-empty"><p>No saved palettes yet.</p><span>Use Save to keep a snapshot separate from your current working palette.</span></div>}
-          {palettes.map((palette) => (
+          {error && <p role="alert">{error}</p>}
+          {!palettes.length && (
+            <div className="saved-palettes-empty">
+              <PaletteStrip colors={recipe.colors}/>
+              <p>No saved palettes yet</p>
+              <Button onClick={savePalette}><SaveIcon/>Save current palette</Button>
+            </div>
+          )}
+          {palettes.slice(pagination.start, pagination.end).map((palette) => (
             <article className="saved-palette" key={palette.id}>
-              <div className="saved-palette-strip" aria-label={`${palette.name} colors`}>{palette.recipe.colors.map((color, index) => <span style={{ background: color }} key={`${palette.id}-${index}`} />)}</div>
-              <label htmlFor={`saved-name-${palette.id}`}>Palette name</label>
+              <PaletteStrip colors={palette.recipe.colors}/>
+              <div className="saved-palette-meta">
+                <label htmlFor={`saved-name-${palette.id}`}>Palette name</label>
+                <time dateTime={palette.updatedAt}>Saved {savedDateFormat.format(new Date(palette.updatedAt))}</time>
+              </div>
               <Input
                 id={`saved-name-${palette.id}`}
+                key={palette.name}
                 defaultValue={palette.name}
                 maxLength={60}
                 onBlur={(event) => renamePalette(palette, event.currentTarget)}
@@ -122,15 +140,16 @@ export function SavedPalettes({ recipe, onLoad, onAnnounce, libraryPrefix }: Sav
               <div className="saved-palette-row-actions">
                 <Button variant="outline" onClick={() => { onLoad(palette); setIsOpen(false); }}>Load</Button>
                 <AlertDialog>
-                  <AlertDialogTrigger asChild><Button variant="ghost" size="icon" aria-label={`Delete ${palette.name}`}><Trash2Icon /></Button></AlertDialogTrigger>
+                  <AlertDialogTrigger render={<Button variant="ghost" size="icon" aria-label={`Delete ${palette.name}`} />}><TrashIcon /></AlertDialogTrigger>
                   <AlertDialogContent>
                     <AlertDialogHeader><AlertDialogTitle>Delete {palette.name}?</AlertDialogTitle><AlertDialogDescription>This removes the saved copy from this browser. Your current working palette will not change.</AlertDialogDescription></AlertDialogHeader>
-                    <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => deletePalette(palette)}>Delete palette</AlertDialogAction></AlertDialogFooter>
+                    <AlertDialogFooter><AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose><AlertDialogClose render={<Button variant="destructive" onClick={() => deletePalette(palette)} />}>Delete palette</AlertDialogClose></AlertDialogFooter>
                   </AlertDialogContent>
                 </AlertDialog>
               </div>
             </article>
           ))}
+          <Pager label="saved palettes" {...pagination}/>
         </div>
       </SheetContent>
     </Sheet>

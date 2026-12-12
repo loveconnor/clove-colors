@@ -1,45 +1,166 @@
 "use client";
 
+import "./previews/art.css";
+import "./previews/studio.css";
+import "./previews/dashboard.css";
+import "./previews/music.css";
+import "./visualizer.css";
 import Link from "next/link";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { DEFAULT_PALETTE_RECIPE } from "@/lib/color/defaults";
-import { buildTheme } from "@/lib/color/engine";
+import { buildTheme, repairThemeContrast } from "@/lib/color/engine";
+import { honestThemeVariables } from "@/lib/color/honest-theme";
 import { encodeRecipe } from "@/lib/color/share";
-import { readCurrentPalette, writeCurrentPalette } from "@/lib/color/storage";
-import type { PaletteRecipeV1 } from "@/lib/color/types";
+import { readCurrentPalette } from "@/lib/color/storage";
+import type { Palette, PaletteRecipeV1, RoleAssignments } from "@/lib/color/types";
+import { Studio } from "./previews/studio";
+import { Dashboard } from "./previews/dashboard";
+import { Music } from "./previews/music";
+import { featuredTrack, previewPaint, studioProject } from "./previews/paint";
+import { paletteTemplate, templateLabels, templates, type Template } from "@/lib/palette-templates";
 import { Button } from "./ui/button";
-import { Label } from "./ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { useColorCopy } from "./use-color-copy";
+import { PaletteStrip } from "./palette-strip";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./ui/popover";
+import { CheckIcon, ChevronDownIcon, CopyIcon, MoonIcon, SunIcon, templateIcons } from "./icons";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
-type Template = "marketing" | "dashboard" | "mobile";
+type Mode = "light" | "dark";
 
-function Marketing() { return <div className="marketing-preview"><div className="preview-nav"><b className="preview-logo">Hearth</b><div><a href="#work">Work</a><a href="#about">About</a><Button className="pv-button">Start a project</Button></div></div><section className="pv-hero"><div className="pv-hero-copy"><span className="eyebrow">Independent studio · 2026</span><h2>Ideas need a place to land.</h2><p>Brand and digital work for teams building useful things with lasting character.</p><Button className="pv-button">See selected work</Button></div><div className="pv-art" aria-label="Abstract composition"><i/><i/><i/></div></section><div className="pv-feature-row"><article><b>01 / Strategy</b><p>Find the useful truth before choosing the form.</p></article><article><b>02 / Identity</b><p>A flexible visual language your team can own.</p></article><article><b>03 / Product</b><p>Interfaces built for attention, comprehension, and change.</p></article></div></div>; }
+const modeItems: Record<Mode, string> = { light: "Light mode", dark: "Dark mode" };
 
-function Dashboard() { return <div className="dashboard-preview"><aside className="pv-sidebar"><b className="preview-logo">Northstar</b><nav><a href="#overview">Overview</a><a href="#reports">Reports</a><a href="#customers">Customers</a><a href="#settings">Settings</a></nav></aside><main className="pv-dashboard-main"><p className="eyebrow">Tuesday, July 21</p><h2>Good afternoon, Maya.</h2><div className="metric-grid"><article className="metric-card"><span>Active projects</span><strong>18</strong><small>+3 this month</small></article><article className="metric-card"><span>Completion</span><strong>84%</strong><small>6 points above target</small></article><article className="metric-card"><span>Open reviews</span><strong>7</strong><small>2 need attention</small></article></div><section className="chart-card"><b>Weekly activity</b><div className="fake-chart" aria-label="Decorative bar chart"><i style={{height:"44%"}}/><i style={{height:"67%"}}/><i style={{height:"53%"}}/><i style={{height:"82%"}}/><i style={{height:"71%"}}/><i style={{height:"94%"}}/><i style={{height:"76%"}}/></div></section></main></div>; }
+// The roles each template paints with, in the order a reader meets them.
+const legendRoles = [
+  { token: "canvas", label: "Canvas" },
+  { token: "surface", label: "Surface" },
+  { token: "text-primary", label: "Text" },
+  { token: "action-primary", label: "Action" },
+  { token: "action-secondary", label: "Secondary" },
+  { token: "accent", label: "Accent" },
+] as const;
 
-function MobileSettings() { return <div className="mobile-preview"><div className="phone-shell"><header className="phone-top"><span>Profile</span><h2>Maya Chen</h2><small>maya@example.com</small></header><div className="settings-list">{[["Account","Personal details and sign-in"],["Appearance","Theme and display"],["Notifications","Email and push preferences"],["Privacy","Data and permissions"],["Help","Guides and support"]].map(([name,detail]) => <Button variant="ghost" key={name}><i aria-hidden="true"/><span><strong>{name}</strong><small>{detail}</small></span><b aria-hidden="true">›</b></Button>)}</div></div></div>; }
+interface VisualizerProps {
+  palette?: Palette;
+  recipe?: PaletteRecipeV1;
+  assignments?: RoleAssignments;
+  repair?: boolean;
+  initialMode?: Mode;
+  initialTemplate?: Template;
+}
 
-export function Visualizer({ recipe = DEFAULT_PALETTE_RECIPE, preferRecipe = false }: { recipe?: PaletteRecipeV1; preferRecipe?: boolean }) {
-  const [template, setTemplate] = useState<Template>("marketing");
-  const [mode, setMode] = useState<"light" | "dark">("light");
-  const [activeRecipe, setActiveRecipe] = useState(recipe);
-  const theme = useMemo(() => buildTheme(activeRecipe.colors), [activeRecipe.colors]);
+function ThemeLegend({ mode, tokens }: { mode: Mode; tokens: Record<string, string> }) {
+  const { copy, copied, error } = useColorCopy();
+  return (
+    <PopoverContent className="visualizer-legend" align="start" sideOffset={10}>
+      <PopoverTitle>{modeItems[mode]} colors</PopoverTitle>
+      <p>Copy a color from this preview.</p>
+      <ul>
+        {legendRoles.map(({ token, label }) => (
+          <li key={token}>
+            <Button variant="ghost" onClick={() => copy(tokens[token].toUpperCase(), token)} aria-label={`Copy ${label} ${tokens[token]}`}>
+              <span className="legend-chip" style={{ background: tokens[token] }} aria-hidden="true"/>
+              {label}
+              <code>{tokens[token].toUpperCase()}</code>
+              {copied === token ? <CheckIcon/> : <CopyIcon/>}
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <span role="status" className={error ? "" : "sr-only"}>
+        {error ? "Allow clipboard access to copy a color." : copied && `${tokens[copied]} copied.`}
+      </span>
+    </PopoverContent>
+  );
+}
+
+export function Visualizer({ palette, recipe, assignments, repair, initialMode, initialTemplate }: VisualizerProps) {
+  const [template, setTemplate] = useState<Template>(initialTemplate ?? (palette ? paletteTemplate(palette) : "website"));
+  const [mode, setMode] = useState<Mode>(initialMode ?? (palette?.properties?.luminance === "dark" ? "dark" : "light"));
+  const [activeRecipe, setActiveRecipe] = useState(palette?.recipe ?? recipe ?? DEFAULT_PALETTE_RECIPE);
+  const theme = useMemo(() => {
+    const base = buildTheme(activeRecipe.colors, assignments);
+    return repair ? repairThemeContrast(base) : base;
+  }, [activeRecipe.colors, assignments, repair]);
   const tokens = theme.modes[mode];
-  useEffect(() => {
-    if (preferRecipe) {
-      writeCurrentPalette(window.localStorage, recipe);
-      return;
+  const frameStyle = useMemo(() => ({
+    ...honestThemeVariables(theme, mode),
+    ...previewPaint(activeRecipe.colors),
+  }) as CSSProperties, [activeRecipe.colors, theme, mode]);
+  const controls = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+
+  function changeMode() {
+    const next = mode === "light" ? "dark" : "light";
+    const url = new URL(window.location.href);
+    url.searchParams.set("mode", next);
+    window.history.replaceState(null, "", url);
+    setMode(next);
+  }
+
+  function switchTemplate(next: Template) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("template", next);
+    url.hash = "";
+    window.history.replaceState(null, "", url);
+    setTemplate(next);
+    if (controls.current && frame.current && frame.current.getBoundingClientRect().top < controls.current.offsetHeight) {
+      controls.current.parentElement?.scrollIntoView({ behavior: "instant" });
     }
+  }
+
+  useEffect(() => {
+    if (palette || recipe) return;
     let cancelled = false;
     queueMicrotask(() => {
       const storedRecipe = readCurrentPalette(window.localStorage);
       if (!cancelled && storedRecipe) setActiveRecipe(storedRecipe);
     });
     return () => { cancelled = true; };
-  }, [preferRecipe, recipe]);
-  const style = {
-    "--pv-canvas": tokens.canvas, "--pv-surface": tokens.surface, "--pv-text": tokens["text-primary"], "--pv-text-muted": tokens["text-secondary"], "--pv-border": tokens["border-default"], "--pv-action": tokens["action-primary"], "--pv-action-text": tokens["action-on-primary"], "--pv-primary-1": tokens["action-primary"], "--pv-secondary": tokens["action-secondary"], "--pv-accent": tokens.accent,
-  } as CSSProperties;
-  return <main id="main-content" className="visualizer-page"><Tabs className="visualizer-tabs" value={template} onValueChange={(value) => setTemplate(value as Template)}><div className="visualizer-bar"><h1>Palette visualizer</h1><TabsList className="template-tabs" aria-label="Preview template">{(["marketing","dashboard","mobile"] as Template[]).map((value) => <TabsTrigger value={value} key={value}>{value === "mobile" ? "Mobile settings" : value}</TabsTrigger>)}</TabsList><Label className="sr-only" htmlFor="preview-mode">Color mode</Label><Select value={mode} onValueChange={(value) => setMode(value as "light" | "dark")}><SelectTrigger id="preview-mode" aria-label="Color mode"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="light">Light mode</SelectItem><SelectItem value="dark">Dark mode</SelectItem></SelectContent></Select><Button asChild variant="outline"><Link href={`/?${encodeRecipe(activeRecipe)}`}>Edit palette</Link></Button></div><div className="preview-frame" style={style}><TabsContent className="preview-panel" value="marketing"><Marketing/></TabsContent><TabsContent className="preview-panel" value="dashboard"><Dashboard/></TabsContent><TabsContent className="preview-panel" value="mobile"><MobileSettings/></TabsContent></div></Tabs></main>;
+  }, [palette, recipe]);
+
+  return (
+    <main id="main-content" className="visualizer-page">
+      <Tabs className="visualizer-tabs" value={template} onValueChange={(value) => switchTemplate(value as Template)}>
+        <div className="preview-controls" ref={controls}>
+          <div className="preview-title">
+            <Popover>
+              <PopoverTrigger render={<Button variant="outline" aria-label="View theme colors" />}>
+                <PaletteStrip colors={activeRecipe.colors}/><ChevronDownIcon/>
+              </PopoverTrigger>
+              <ThemeLegend mode={mode} tokens={tokens} />
+            </Popover>
+            <div>
+              <h1>{palette?.name ?? "Palette visualizer"}</h1>
+              <p>HonestUI sample</p>
+            </div>
+          </div>
+          <TabsList className="template-tabs w-fit" aria-label="Preview template">
+            {templates.map(value => {
+              const Icon = templateIcons[value];
+              return <TabsTrigger value={value} key={value}><Icon/>{templateLabels[value]}</TabsTrigger>;
+            })}
+          </TabsList>
+          <div className="preview-options">
+            <Button variant="ghost" aria-label={`${modeItems[mode]}, switch to ${mode === "light" ? "dark" : "light"} mode`}
+              title={mode === "light" ? "Switch to dark mode" : "Switch to light mode"} onClick={changeMode}>
+              {mode === "light" ? <SunIcon/> : <MoonIcon/>}
+              <span>{modeItems[mode]}</span>
+            </Button>
+            <Button render={<Link href={`/?${encodeRecipe(activeRecipe)}`} />}>Edit palette</Button>
+          </div>
+        </div>
+        <div className="preview-frame" data-theme={mode} style={frameStyle} ref={frame}>
+          <TabsContent className="preview-panel" value="website">
+            <Studio start={studioProject(palette)} />
+          </TabsContent>
+          <TabsContent className="preview-panel" value="dashboard">
+            <Dashboard/>
+          </TabsContent>
+          <TabsContent className="preview-panel" value="app">
+            <Music start={featuredTrack(palette)}/>
+          </TabsContent>
+        </div>
+      </Tabs>
+    </main>
+  );
 }

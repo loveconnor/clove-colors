@@ -1,0 +1,13 @@
+.studio h1, .mini-studio strong {
+  display: flex; align-items: flex-start; font-weight: 550; line-height: .88; letter-spacing: -.067em; margin-left: -.05em;
+}
+.studio h1 svg, .mini-studio strong svg { width: .42em; height: .42em; margin: .035em 0 0 .09em; color: var(--art); }
+.studio-photo { position: relative; display: block; isolation: isolate; background: var(--print); }
+.studio-photo img { object-fit: cover; mix-blend-mode: multiply; }
+.studio-photo img[src*="motion"] { object-position: 65% center; }
+.studio-photo::after { content: ""; position: absolute; inset: 0; background: var(--ink-tone); mix-blend-mode: screen; }
+.record-art { position: relative; width: 100%; aspect-ratio: 1.37; isolation: isolate; }
+.record-art .vinyl, .record-art .sleeve { position: absolute; top: 0; width: auto; height: 100%; }
+.record-art .vinyl { right: 0; filter: drop-shadow(0 6px 6px #0003); }
+.record-art .sleeve { left: 0; border-radius: 1%; box-shadow: 0 1px 2px #0003, 0 14px 24px -8px #0003, 10px 0 12px -6px #0006; }
+.traffic-line { width: 100%; height: 100%; overflow: visible; color: var(--action); }

@@ -1,16 +1,25 @@
+import { thumbnailColors } from "@/components/previews/paint";
+import { buildTheme } from "@/lib/color/engine";
+import { connection } from "next/server";
 import type { Metadata } from "next";
 import { ExploreLibrary } from "@/components/explore-library";
 import { curatedPalettes } from "@/lib/palettes";
 
 export const metadata: Metadata = {
-  title: "Explore original color palettes",
+  title: "Color themes for websites, dashboards and apps",
   description: "Browse 24 original, attributed palettes for products, brands, editorial work, and data interfaces.",
   alternates: { canonical: "/explore" },
 };
 
-export default function ExplorePage() {
+// Derive the thumbnail colors once on the server, outside filter updates.
+const themes = curatedPalettes.map(palette => ({
+  ...palette, thumbnail: thumbnailColors(palette, buildTheme(palette.recipe.colors)),
+}));
+
+export default async function ExplorePage() {
+  // Render the requested filters on the first paint, including on refresh.
+  await connection();
   return <main id="main-content" className="page-shell explore-page">
-    <header className="page-intro"><div><p className="eyebrow">Curated library · 24 palettes</p><h1>Color with a point of view.</h1></div><p>Original palettes made and reviewed by Clove Colors. Filter by measurable character, then open any palette as a production-ready system.</p></header>
-    <ExploreLibrary palettes={curatedPalettes} />
+    <ExploreLibrary palettes={themes} />
   </main>;
 }
